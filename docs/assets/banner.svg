@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 540" fill="none">
+  <defs>
+    <linearGradient id="canvasBg" x1="0" y1="0" x2="1280" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070A12" />
+      <stop offset="50%" stop-color="#0C111E" />
+      <stop offset="100%" stop-color="#070A12" />
+    </linearGradient>
+    <radialGradient id="meshTeal" cx="18%" cy="28%" r="50%">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.28" />
+      <stop offset="60%" stop-color="#14B8A6" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="meshViolet" cx="84%" cy="72%" r="48%">
+      <stop offset="0%" stop-color="#7C5CFF" stop-opacity="0.26" />
+      <stop offset="60%" stop-color="#7C5CFF" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#7C5CFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="borderGlow" x1="0" y1="0" x2="1280" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#1E293B" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#7C5CFF" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="tealAccent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#99F6E4" />
+      <stop offset="50%" stop-color="#2DD4BF" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+    <linearGradient id="winSurface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#131A29" />
+      <stop offset="100%" stop-color="#0B0F19" />
+    </linearGradient>
+    <linearGradient id="cardGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#182236" />
+      <stop offset="100%" stop-color="#101726" />
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.65" />
+    </filter>
+  </defs>
+
+  <!-- Base canvas -->
+  <rect width="1280" height="540" rx="28" fill="url(#canvasBg)" />
+  <rect width="1280" height="540" rx="28" fill="url(#meshTeal)" />
+  <rect width="1280" height="540" rx="28" fill="url(#meshViolet)" />
+
+  <!-- Subtle architectural grid -->
+  <g stroke="#1E293B" stroke-opacity="0.35" stroke-width="1">
+    <line x1="0" y1="108" x2="1280" y2="108" />
+    <line x1="0" y1="216" x2="1280" y2="216" />
+    <line x1="0" y1="324" x2="1280" y2="324" />
+    <line x1="0" y1="432" x2="1280" y2="432" />
+    <line x1="256" y1="0" x2="256" y2="540" />
+    <line x1="512" y1="0" x2="512" y2="540" />
+    <line x1="768" y1="0" x2="768" y2="540" />
+    <line x1="1024" y1="0" x2="1024" y2="540" />
+  </g>
+  <rect x="1" y="1" width="1278" height="538" rx="27" stroke="url(#borderGlow)" stroke-width="1.5" />
+
+  <!-- LEFT COLUMN: Brand identity + pitch + metrics -->
+  <g transform="translate(64, 72)">
+    <!-- Squircle Logo -->
+    <rect width="72" height="72" rx="18" fill="#0F172A" stroke="#2DD4BF" stroke-opacity="0.45" stroke-width="1.5" />
+    <rect x="12" y="14" width="33" height="24" rx="5" fill="#14B8A6" fill-opacity="0.12" stroke="url(#tealAccent)" stroke-width="3.4" />
+    <rect x="27" y="34" width="33" height="24" rx="5" fill="#0B111E" stroke="url(#tealAccent)" stroke-width="3.4" />
+    <circle cx="36" cy="36" r="5.5" fill="#7C5CFF" stroke="#0B0F19" stroke-width="1.8" />
+    <circle cx="36" cy="36" r="2" fill="#F8FAFC" />
+
+    <!-- Version Pill -->
+    <g transform="translate(88, 19)">
+      <rect width="144" height="32" rx="16" fill="#14B8A6" fill-opacity="0.14" stroke="#2DD4BF" stroke-opacity="0.4" />
+      <circle cx="18" cy="16" r="4" fill="#22C55E" />
+      <text x="31" y="21" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" font-weight="600" fill="#5EEAD4">v0.6.0 · Live KVM + 60 FPS</text>
+    </g>
+
+    <!-- Main Wordmark -->
+    <text x="0" y="152" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="68" font-weight="800" letter-spacing="-2.5">
+      <tspan fill="#F8FAFC">Tail</tspan><tspan fill="#2DD4BF">Desk</tspan>
+    </text>
+
+    <!-- Subtitle -->
+    <text x="0" y="196" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="20" font-weight="500" fill="#94A3B8">
+      Ultra-low-latency P2P remote desktop
+    </text>
+    <text x="0" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="20" font-weight="500" fill="#94A3B8">
+      over LAN &amp; Tailscale. Zero relays, zero limits.
+    </text>
+
+    <!-- Spec Pills Grid -->
+    <g transform="translate(0, 260)" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" font-weight="600">
+      <rect x="0" y="0" width="154" height="36" rx="10" fill="#111827" stroke="#243247" />
+      <text x="77" y="23" text-anchor="middle" fill="#E2E8F0">🦀 Rust + QUIC TLS 1.3</text>
+
+      <rect x="166" y="0" width="166" height="36" rx="10" fill="#111827" stroke="#243247" />
+      <text x="249" y="23" text-anchor="middle" fill="#E2E8F0">🔒 Argon2id + Ed25519</text>
+
+      <rect x="0" y="48" width="166" height="36" rx="10" fill="#111827" stroke="#243247" />
+      <text x="83" y="71" text-anchor="middle" fill="#C4B5FD"> Native macOS HIG</text>
+
+      <rect x="178" y="48" width="154" height="36" rx="10" fill="#111827" stroke="#243247" />
+      <text x="255" y="71" text-anchor="middle" fill="#5EEAD4">⊞ Windows 11 Fluent</text>
+    </g>
+
+    <!-- Bottom Stat Strip -->
+    <g transform="translate(0, 384)" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, monospace" font-size="12">
+      <text x="0" y="14" fill="#64748B">LATENCY</text>
+      <text x="0" y="34" fill="#2DD4BF" font-size="16" font-weight="700">&lt; 15 ms</text>
+
+      <text x="115" y="14" fill="#64748B">RELAYS</text>
+      <text x="115" y="34" fill="#F8FAFC" font-size="16" font-weight="700">0 Servers</text>
+
+      <text x="245" y="14" fill="#64748B">LICENSE</text>
+      <text x="245" y="34" fill="#86EFAC" font-size="16" font-weight="700">MIT / Apache</text>
+    </g>
+  </g>
+
+  <!-- RIGHT COLUMN: Realistic TailDesk App Window Mockup -->
+  <g transform="translate(566, 54)" filter="url(#softShadow)">
+    <!-- Window Frame -->
+    <rect width="654" height="432" rx="18" fill="url(#winSurface)" stroke="#2A364F" stroke-width="1.5" />
+
+    <!-- macOS Unified Titlebar -->
+    <path d="M0 18 C0 8 8 0 18 0 H636 C646 0 654 8 654 18 V40 H0 Z" fill="#121826" />
+    <line x1="0" y1="40" x2="654" y2="40" stroke="#222C40" stroke-width="1" />
+    <!-- Native Apple Traffic Lights -->
+    <circle cx="22" cy="20" r="6" fill="#FF5F56" />
+    <circle cx="42" cy="20" r="6" fill="#FFBD2E" />
+    <circle cx="62" cy="20" r="6" fill="#27C93F" />
+    <!-- Centered Title -->
+    <text x="327" y="25" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="13" font-weight="700">
+      <tspan fill="#E2E8F0">Tail</tspan><tspan fill="#2DD4BF">Desk</tspan>
+    </text>
+
+    <!-- Sidebar -->
+    <rect x="0" y="40" width="176" height="392" fill="#0F1522" />
+    <line x1="176" y1="40" x2="176" y2="432" stroke="#222C40" stroke-width="1" />
+
+    <!-- This Device Card -->
+    <rect x="14" y="56" width="148" height="96" rx="10" fill="#0A0E17" stroke="#222C40" />
+    <text x="26" y="75" font-family="Inter, sans-serif" font-size="9" font-weight="700" fill="#64748B" letter-spacing="0.8">THIS DEVICE</text>
+    <text x="26" y="100" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700" fill="#F1F5F9">918 188 365</text>
+    <text x="26" y="120" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#CBD5E1">MacBook-Pro</text>
+    <text x="26" y="138" font-family="JetBrains Mono, monospace" font-size="10" fill="#2DD4BF">100.64.x.x · Tailscale</text>
+
+    <!-- Unattended Status -->
+    <text x="16" y="180" font-family="Inter, sans-serif" font-size="10" font-weight="600" fill="#94A3B8">Unattended access</text>
+    <circle cx="22" cy="198" r="4" fill="#22C55E" />
+    <text x="33" y="202" font-family="Inter, sans-serif" font-size="11" fill="#E2E8F0">Protected (Argon2id)</text>
+
+    <!-- Incoming Policy -->
+    <text x="16" y="232" font-family="Inter, sans-serif" font-size="10" font-weight="600" fill="#94A3B8">Incoming policy</text>
+    <rect x="14" y="242" width="148" height="28" rx="7" fill="#080B12" stroke="#2D3A54" />
+    <text x="24" y="260" font-family="Inter, sans-serif" font-size="11" fill="#E2E8F0">Accepting connections</text>
+
+    <!-- Tailscale Connected Badge -->
+    <rect x="14" y="290" width="148" height="44" rx="8" fill="#0B131E" stroke="#1E3A34" />
+    <text x="24" y="309" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#22C55E">✓ Tailscale online</text>
+    <text x="24" y="325" font-family="JetBrains Mono, monospace" font-size="10" fill="#64748B">Direct P2P · UDP 47800</text>
+
+    <!-- Main Content Area -->
+    <!-- Address Bar -->
+    <rect x="196" y="56" width="438" height="38" rx="10" fill="#080B12" stroke="#2D3A54" />
+    <text x="214" y="79" font-family="Inter, sans-serif" font-size="12" fill="#64748B">Enter device ID, MagicDNS name, or IP…</text>
+    <rect x="546" y="61" width="82" height="28" rx="7" fill="#14B8A6" />
+    <text x="587" y="79" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#04201C">Connect →</text>
+
+    <!-- Tabs -->
+    <text x="198" y="122" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Network Devices</text>
+    <rect x="196" y="130" width="104" height="2" rx="1" fill="#2DD4BF" />
+    <text x="322" y="122" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#64748B">Recent</text>
+    <text x="382" y="122" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#64748B">Favorites</text>
+    <text x="454" y="122" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#64748B">Address Book</text>
+    <line x1="196" y1="132" x2="634" y2="132" stroke="#1E293B" />
+
+    <!-- Device Card 1 -->
+    <g transform="translate(196, 150)">
+      <rect width="210" height="148" rx="12" fill="url(#cardGrad)" stroke="#2DD4BF" stroke-opacity="0.55" stroke-width="1.2" />
+      <rect x="8" y="8" width="194" height="82" rx="8" fill="#090D16" />
+      <!-- Mini remote screen inside card -->
+      <rect x="26" y="20" width="158" height="58" rx="5" fill="#111C2E" stroke="#2DD4BF" stroke-opacity="0.35" />
+      <rect x="36" y="30" width="54" height="8" rx="4" fill="#2DD4BF" fill-opacity="0.45" />
+      <rect x="36" y="44" width="110" height="6" rx="3" fill="#334155" />
+      <rect x="36" y="56" width="84" height="6" rx="3" fill="#7C5CFF" fill-opacity="0.5" />
+      <circle cx="190" cy="20" r="4" fill="#22C55E" />
+
+      <text x="14" y="112" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F1F5F9">Workstation-Win11</text>
+      <rect x="14" y="120" width="112" height="20" rx="10" fill="#14B8A6" fill-opacity="0.16" />
+      <text x="70" y="134" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="#5EEAD4">● LAN · 2 ms</text>
+    </g>
+
+    <!-- Device Card 2 -->
+    <g transform="translate(422, 150)">
+      <rect width="210" height="148" rx="12" fill="url(#cardGrad)" stroke="#26334D" stroke-width="1.2" />
+      <rect x="8" y="8" width="194" height="82" rx="8" fill="#090D16" />
+      <rect x="26" y="20" width="158" height="58" rx="5" fill="#13192B" stroke="#7C5CFF" stroke-opacity="0.35" />
+      <rect x="36" y="30" width="66" height="8" rx="4" fill="#7C5CFF" fill-opacity="0.55" />
+      <rect x="36" y="44" width="102" height="6" rx="3" fill="#334155" />
+      <rect x="36" y="56" width="70" height="6" rx="3" fill="#2DD4BF" fill-opacity="0.45" />
+      <circle cx="190" cy="20" r="4" fill="#2DD4BF" />
+
+      <text x="14" y="112" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F1F5F9">Studio-MacBook</text>
+      <rect x="14" y="120" width="132" height="20" rx="10" fill="#7C5CFF" fill-opacity="0.16" />
+      <text x="80" y="134" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="#C4B5FD">● Tailscale · 11 ms</text>
+    </g>
+
+    <!-- Floating Live Session Toolbar Preview -->
+    <g transform="translate(212, 336)">
+      <rect width="406" height="44" rx="12" fill="#0E1525" stroke="#2DD4BF" stroke-opacity="0.4" />
+      <circle cx="24" cy="22" r="4.5" fill="#22C55E" />
+      <text x="38" y="26" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#5EEAD4">60 FPS · 11 ms</text>
+      <line x1="146" y1="12" x2="146" y2="32" stroke="#243247" />
+      <text x="162" y="26" font-family="Inter, sans-serif" font-size="11" fill="#CBD5E1">Fit</text>
+      <text x="196" y="26" font-family="Inter, sans-serif" font-size="11" fill="#CBD5E1">Files</text>
+      <text x="238" y="26" font-family="Inter, sans-serif" font-size="11" fill="#CBD5E1">Chat</text>
+      <text x="280" y="26" font-family="Inter, sans-serif" font-size="11" fill="#C4B5FD">Board</text>
+      <rect x="330" y="9" width="66" height="26" rx="7" fill="#EF4444" />
+      <text x="363" y="26" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">End</text>
+    </g>
+  </g>
+</svg>

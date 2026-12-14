@@ -1,0 +1,19 @@
+﻿[package]
+name = "td-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+td-capture.workspace = true
+td-codec.workspace = true
+td-common.workspace = true
+td-input.workspace = true
+td-ipc.workspace = true
+tokio.workspace = true
+tracing.workspace = true

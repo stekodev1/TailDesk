@@ -1,0 +1,116 @@
+{
+  "app": {
+    "tagline": "Your desktop, from anywhere",
+    "thisDevice": "THIS DEVICE",
+    "copyId": "Copy ID",
+    "copied": "ID copied",
+    "unattended": "Unattended access",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "edit": "Edit",
+    "incomingRequests": "Incoming requests",
+    "accepting": "Accepting",
+    "unattendedOnly": "Unattended only",
+    "blocked": "Blocked",
+    "tailscaleConnected": "Tailscale: connected",
+    "tailscaleMissing": "Tailscale: not installed",
+    "settings": "Settings",
+    "help": "Help",
+    "designCatalog": "UI Catalog"
+  },
+  "addressBar": {
+    "placeholder": "Device ID, name, or IP",
+    "connect": "Connect"
+  },
+  "tabs": {
+    "network": "Devices on your network",
+    "recent": "Recent",
+    "favorites": "Favorites",
+    "addressBook": "Address book"
+  },
+  "groups": {
+    "tailscale": "TAILSCALE",
+    "lan": "LOCAL NETWORK"
+  },
+  "route": {
+    "lan": "LAN · {{ms}} ms",
+    "tailscale": "Tailscale · {{ms}} ms",
+    "relay": "Relay · {{ms}} ms",
+    "unstable": "Unstable",
+    "offline": "Offline"
+  },
+  "actions": {
+    "connect": "Connect",
+    "viewOnly": "View only",
+    "files": "Files",
+    "cancel": "Cancel",
+    "accept": "Accept",
+    "reject": "Reject",
+    "disconnect": "Disconnect",
+    "trustAndConnect": "Trust and connect",
+    "addDevice": "Add device",
+    "refresh": "Refresh",
+    "demoIncoming": "Simulate incoming",
+    "onboarding": "Setup wizard"
+  },
+  "empty": {
+    "noPeersTitle": "No other devices seen yet",
+    "noPeersBody": "Install TailDesk on another PC on your LAN or tailnet.",
+    "howToConnect": "How to connect devices"
+  },
+  "connecting": {
+    "title": "Connecting to {{name}}",
+    "stepRoute": "Finding best route",
+    "stepTls": "Encrypted connection",
+    "stepAuth": "Waiting for acceptance…",
+    "stepVideo": "Starting video",
+    "firstTimeTitle": "First connection to {{name}}",
+    "firstTimeBody": "Verify the fingerprint matches the one shown on that device (Settings › Security):",
+    "mismatchTitle": "Identity of {{name}} has changed!",
+    "mismatchBody": "This may be a reinstall or a spoofing attempt."
+  },
+  "incoming": {
+    "wantsToConnect": "{{name}} wants to connect",
+    "permissions": "PERMISSIONS",
+    "permView": "View screen",
+    "permInput": "Control keyboard and mouse",
+    "permClipboard": "Clipboard",
+    "permFiles": "Transfer files",
+    "permAudio": "Listen to audio",
+    "permRestart": "Restart device",
+    "permLockInput": "Block my keyboard and mouse",
+    "permRecord": "Record session",
+    "remember": "Remember for this device"
+  },
+  "session": {
+    "viewOnlyBadge": "View only",
+    "qualitySpeed": "Best speed",
+    "qualityBalanced": "Balanced",
+    "qualityBest": "Best quality",
+    "qualityCustom": "Custom",
+    "metrics": "Metrics",
+    "chat": "Chat",
+    "files": "Files",
+    "whiteboard": "Whiteboard",
+    "record": "Record"
+  },
+  "settings": {
+    "title": "Settings",
+    "general": "General",
+    "security": "Security",
+    "display": "Display",
+    "audio": "Audio",
+    "input": "Input",
+    "network": "Network",
+    "recording": "Recording",
+    "privacy": "Privacy",
+    "advanced": "Advanced",
+    "about": "About",
+    "theme": "Theme",
+    "themeDark": "Dark",
+    "themeLight": "Light",
+    "themeSystem": "System",
+    "language": "Language",
+    "backHome": "Back"
+  }
+}

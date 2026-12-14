@@ -1,0 +1,43 @@
+:root, [data-theme="dark"] {
+  --bg-base:#0B0E14; --bg-surface:#121722; --bg-elevated:#1A2030; --bg-sunken:#080A0F;
+  --bg-overlay:rgba(11,14,20,0.72);
+  --border-subtle:#232B3D; --border-strong:#2F3A52;
+  --text-primary:#E8ECF4; --text-secondary:#A3ADC2; --text-tertiary:#6B7690; --text-disabled:#4A536A;
+  --brand:#2DD4BF; --brand-hover:#5EEAD4; --brand-pressed:#14B8A6; --brand-subtle:rgba(45,212,191,.12); --on-brand:#04201C;
+  --accent:#7C5CFF; --success:#22C55E; --warning:#F5B544; --danger:#F05252; --info:#3B9EFF;
+  --radius-sm:6px; --radius-md:10px; --radius-lg:14px; --radius-xl:20px;
+  --dur-fast:120ms; --dur-base:180ms; --dur-slow:240ms; --dur-slower:320ms;
+  --ease-standard:cubic-bezier(.2,.8,.2,1); --ease-emphasized:cubic-bezier(.3,0,0,1); --ease-exit:cubic-bezier(.4,0,1,1);
+  --shadow-sm:0 1px 2px rgba(0,0,0,.4);
+  --shadow-md:0 4px 16px rgba(0,0,0,.45);
+  --shadow-lg:0 12px 40px rgba(0,0,0,.55);
+  --shadow-glow-brand:0 0 0 1px rgba(45,212,191,.4), 0 0 24px rgba(45,212,191,.18);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg-base:#F6F8FB; --bg-surface:#FFFFFF; --bg-elevated:#FFFFFF; --bg-sunken:#EEF1F6;
+  --bg-overlay:rgba(255,255,255,0.78);
+  --border-subtle:#E2E7F0; --border-strong:#CBD3E1;
+  --text-primary:#0E1320; --text-secondary:#4B5568; --text-tertiary:#7A8499; --text-disabled:#A9B1C2;
+  --brand:#0D9488; --brand-hover:#0F766E; --brand-pressed:#115E59; --brand-subtle:rgba(13,148,136,.10); --on-brand:#FFFFFF;
+  --accent:#6D4AFF; --success:#16A34A; --warning:#D97706; --danger:#DC2626; --info:#2563EB;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.06);
+  --shadow-md:0 4px 16px rgba(0,0,0,.08);
+  --shadow-lg:0 12px 40px rgba(0,0,0,.12);
+  --shadow-glow-brand:0 0 0 1px rgba(13,148,136,.4), 0 0 24px rgba(13,148,136,.18);
+  color-scheme: light;
+}
+[data-os="macos"] {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  --radius-sm: 7px;
+  --radius-md: 11px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+}
+[data-os="windows"] {
+  font-family: "Segoe UI Variable", "Segoe UI", "Inter", system-ui, sans-serif;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast:0ms; --dur-base:0ms; --dur-slow:0ms; --dur-slower:0ms; }
+}

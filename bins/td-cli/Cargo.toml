@@ -1,0 +1,25 @@
+﻿[package]
+name = "td-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+td-capture.workspace = true
+td-client.workspace = true
+td-codec.workspace = true
+td-common.workspace = true
+td-crypto.workspace = true
+td-host.workspace = true
+td-proto.workspace = true
+td-render.workspace = true
+td-testkit.workspace = true
+td-transport.workspace = true
+tokio.workspace = true
+tracing.workspace = true

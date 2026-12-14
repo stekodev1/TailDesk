@@ -1,0 +1,116 @@
+{
+  "app": {
+    "tagline": "Tu escritorio, desde cualquier sitio",
+    "thisDevice": "ESTE EQUIPO",
+    "copyId": "Copiar ID",
+    "copied": "ID copiado",
+    "unattended": "Acceso desatendido",
+    "enabled": "Activado",
+    "disabled": "Desactivado",
+    "edit": "Editar",
+    "incomingRequests": "Solicitudes entrantes",
+    "accepting": "Aceptando",
+    "unattendedOnly": "Solo desatendido",
+    "blocked": "Bloqueadas",
+    "tailscaleConnected": "Tailscale: conectado",
+    "tailscaleMissing": "Tailscale: no instalado",
+    "settings": "Ajustes",
+    "help": "Ayuda",
+    "designCatalog": "Catálogo UI"
+  },
+  "addressBar": {
+    "placeholder": "ID, nombre o IP del equipo",
+    "connect": "Conectar"
+  },
+  "tabs": {
+    "network": "Equipos en tu red",
+    "recent": "Recientes",
+    "favorites": "Favoritos",
+    "addressBook": "Libreta"
+  },
+  "groups": {
+    "tailscale": "TAILSCALE",
+    "lan": "RED LOCAL"
+  },
+  "route": {
+    "lan": "LAN · {{ms}} ms",
+    "tailscale": "Tailscale · {{ms}} ms",
+    "relay": "Relay · {{ms}} ms",
+    "unstable": "Inestable",
+    "offline": "Desconectado"
+  },
+  "actions": {
+    "connect": "Conectar",
+    "viewOnly": "Solo ver",
+    "files": "Archivos",
+    "cancel": "Cancelar",
+    "accept": "Aceptar",
+    "reject": "Rechazar",
+    "disconnect": "Desconectar",
+    "trustAndConnect": "Confiar y conectar",
+    "addDevice": "Añadir equipo",
+    "refresh": "Refrescar",
+    "demoIncoming": "Simular entrante",
+    "onboarding": "Asistente"
+  },
+  "empty": {
+    "noPeersTitle": "Aún no vemos otros equipos",
+    "noPeersBody": "Instala TailDesk en otro PC de tu red o de tu tailnet.",
+    "howToConnect": "Cómo conectar equipos"
+  },
+  "connecting": {
+    "title": "Conectando con {{name}}",
+    "stepRoute": "Buscando la mejor ruta",
+    "stepTls": "Conexión cifrada",
+    "stepAuth": "Esperando a que acepten…",
+    "stepVideo": "Iniciando vídeo",
+    "firstTimeTitle": "Primera conexión con {{name}}",
+    "firstTimeBody": "Comprueba que la huella coincide con la que aparece en ese equipo (Ajustes › Seguridad):",
+    "mismatchTitle": "¡La identidad de {{name}} ha cambiado!",
+    "mismatchBody": "Esto puede ser una reinstalación o un intento de suplantación."
+  },
+  "incoming": {
+    "wantsToConnect": "{{name}} quiere conectarse",
+    "permissions": "PERMISOS",
+    "permView": "Ver pantalla",
+    "permInput": "Controlar teclado y ratón",
+    "permClipboard": "Portapapeles",
+    "permFiles": "Transferir archivos",
+    "permAudio": "Escuchar audio",
+    "permRestart": "Reiniciar el equipo",
+    "permLockInput": "Bloquear mi teclado y ratón",
+    "permRecord": "Grabar la sesión",
+    "remember": "Recordar para este equipo"
+  },
+  "session": {
+    "viewOnlyBadge": "Solo visualización",
+    "qualitySpeed": "Mejor velocidad",
+    "qualityBalanced": "Equilibrado",
+    "qualityBest": "Mejor calidad",
+    "qualityCustom": "Personalizado",
+    "metrics": "Métricas",
+    "chat": "Chat",
+    "files": "Archivos",
+    "whiteboard": "Pizarra",
+    "record": "Grabar"
+  },
+  "settings": {
+    "title": "Ajustes",
+    "general": "General",
+    "security": "Seguridad",
+    "display": "Pantalla",
+    "audio": "Audio",
+    "input": "Entrada",
+    "network": "Red",
+    "recording": "Grabación",
+    "privacy": "Privacidad",
+    "advanced": "Avanzado",
+    "about": "Acerca de",
+    "theme": "Tema",
+    "themeDark": "Oscuro",
+    "themeLight": "Claro",
+    "themeSystem": "Sistema",
+    "language": "Idioma",
+    "backHome": "Volver"
+  }
+}

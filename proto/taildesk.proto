@@ -1,0 +1,316 @@
+syntax = "proto3";
+package taildesk.v1;
+
+// Control channel envelope (bidirectional stream #0).
+message Envelope {
+  oneof msg {
+    Hello hello = 1;
+    HelloAck hello_ack = 2;
+    AuthRequest auth_request = 3;
+    PakeReply pake_reply = 4;
+    PakeConfirm pake_confirm = 5;
+    AuthResult auth_result = 6;
+    StartStream start_stream = 7;
+    StopStream stop_stream = 8;
+    RequestKeyframe request_keyframe = 9;
+    ReceiverReport receiver_report = 10;
+    SetQuality set_quality = 11;
+    SelectMonitor select_monitor = 12;
+    MonitorList monitor_list = 13;
+    CursorShape cursor_shape = 14;
+    PermissionUpdate permission_update = 15;
+    SpecialActionMsg special_action = 16;
+    ChatMessage chat = 17;
+    SessionEnd session_end = 18;
+    WhiteboardEvent whiteboard = 19;
+    ClipboardMessage clipboard = 20;
+    FileControl file_control = 21;
+  }
+}
+
+message ProtocolVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+message Hello {
+  ProtocolVersion version = 1;
+  string device_id = 2;
+  string device_name = 3;
+  Caps caps = 4;
+}
+
+message HelloAck {
+  ProtocolVersion version = 1;
+  string device_id = 2;
+  string device_name = 3;
+  Caps caps = 4;
+  repeated Monitor monitors = 5;
+  repeated AuthMethod auth_methods = 6;
+  string incompatible_reason = 7;
+}
+
+message Caps {
+  repeated Codec decoders = 1;
+  repeated Codec encoders = 2;
+  bool hw_decode = 3;
+  bool hw_encode = 4;
+  bool yuv444 = 5;
+  uint32 max_width = 6;
+  uint32 max_height = 7;
+  uint32 max_fps = 8;
+  bool audio = 9;
+  bool file_clipboard = 10;
+}
+
+enum Codec {
+  CODEC_UNSPECIFIED = 0;
+  H264 = 1;
+  HEVC = 2;
+  AV1 = 3;
+}
+
+enum AuthMethod {
+  AUTH_METHOD_UNSPECIFIED = 0;
+  AUTH_INTERACTIVE = 1;
+  AUTH_PAKE = 2;
+  AUTH_TOKEN = 3;
+}
+
+message AuthRequest {
+  AuthMethod method = 1;
+  bytes spake2_msg = 2;
+  bytes session_token = 3;
+  Permissions requested_permissions = 4;
+}
+
+message PakeReply {
+  bytes spake2_msg = 1;
+  bytes salt = 2;
+}
+
+message PakeConfirm {
+  bytes hmac = 1;
+  bool remember_device = 2;
+}
+
+message AuthResult {
+  bool ok = 1;
+  Permissions granted_permissions = 2;
+  string reason = 3;
+  uint32 retry_after_secs = 4;
+  uint32 attempts_remaining = 5;
+  bytes remember_token = 6;
+}
+
+message Monitor {
+  uint32 id = 1;
+  string name = 2;
+  int32 x = 3;
+  int32 y = 4;
+  uint32 width = 5;
+  uint32 height = 6;
+  float scale = 7;
+  uint32 refresh_hz = 8;
+  bool primary = 9;
+}
+
+message MonitorList {
+  repeated Monitor monitors = 1;
+}
+
+message Permissions {
+  bool view = 1;
+  bool input = 2;
+  bool clipboard = 3;
+  bool files = 4;
+  bool audio = 5;
+  bool restart = 6;
+  bool lock_input = 7;
+  bool privacy_mode = 8;
+  bool record = 9;
+  bool whiteboard = 10;
+}
+
+message PermissionUpdate {
+  Permissions granted = 1;
+}
+
+enum QualityMode {
+  QUALITY_MODE_UNSPECIFIED = 0;
+  QUALITY_SPEED = 1;
+  QUALITY_BALANCED = 2;
+  QUALITY_BEST = 3;
+  QUALITY_CUSTOM = 4;
+}
+
+message StartStream {
+  uint32 monitor_id = 1;
+  QualityMode quality = 2;
+  Codec codec = 3;
+  uint32 target_fps = 4;
+  uint32 max_bitrate_kbps = 5;
+  bool yuv444 = 6;
+  bool audio = 7;
+}
+
+message StopStream {
+  string reason = 1;
+}
+
+message RequestKeyframe {
+  string reason = 1;
+}
+
+message SetQuality {
+  QualityMode quality = 1;
+  Codec codec = 2;
+  uint32 target_fps = 3;
+  uint32 max_bitrate_kbps = 4;
+  uint32 resolution_scale_pct = 5;
+  bool yuv444 = 6;
+}
+
+message SelectMonitor {
+  uint32 monitor_id = 1;
+  bool view_all = 2;
+}
+
+message ReceiverReport {
+  uint32 last_frame_id = 1;
+  float loss_rate = 2;
+  uint32 jitter_us = 3;
+  uint32 rtt_us = 4;
+  uint32 decode_time_us = 5;
+  uint32 render_time_us = 6;
+  uint64 recv_bytes = 7;
+  repeated uint32 nack_frame_ids = 8;
+}
+
+message CursorShape {
+  uint64 shape_hash = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  int32 hotspot_x = 4;
+  int32 hotspot_y = 5;
+  bool visible = 6;
+  bytes rgba = 7;
+}
+
+message InputEvent {
+  uint64 ts_us = 1;
+  oneof ev {
+    MouseMoveAbs mouse_abs = 2;
+    MouseMoveRel mouse_rel = 3;
+    MouseButton mouse_button = 4;
+    MouseWheel mouse_wheel = 5;
+    Key key = 6;
+    TextInput text = 7;
+    ReleaseAll release_all = 8;
+  }
+}
+
+message MouseMoveAbs {
+  uint32 monitor = 1;
+  float x = 2;
+  float y = 3;
+}
+
+message MouseMoveRel {
+  int32 dx = 1;
+  int32 dy = 2;
+}
+
+enum MouseBtn {
+  MOUSE_BTN_UNSPECIFIED = 0;
+  MOUSE_BTN_LEFT = 1;
+  MOUSE_BTN_RIGHT = 2;
+  MOUSE_BTN_MIDDLE = 3;
+  MOUSE_BTN_X1 = 4;
+  MOUSE_BTN_X2 = 5;
+}
+
+message MouseButton {
+  MouseBtn button = 1;
+  bool down = 2;
+}
+
+message MouseWheel {
+  int32 dx = 1;
+  int32 dy = 2;
+}
+
+message Key {
+  uint32 scancode = 1;
+  bool extended = 2;
+  bool down = 3;
+  uint32 usb_hid = 4;
+}
+
+message TextInput {
+  string text = 1;
+}
+
+message ReleaseAll {}
+
+enum SpecialAction {
+  SA_NONE = 0;
+  CTRL_ALT_DEL = 1;
+  LOCK = 2;
+  LOGOFF = 3;
+  RESTART = 4;
+  RESTART_AND_RECONNECT = 5;
+  BLOCK_REMOTE_INPUT = 6;
+  PRIVACY_ON = 7;
+  PRIVACY_OFF = 8;
+}
+
+message SpecialActionMsg {
+  SpecialAction action = 1;
+}
+
+message ChatMessage {
+  string id = 1;
+  string sender = 2;
+  string text = 3;
+  uint64 ts_ms = 4;
+}
+
+message SessionEnd {
+  string reason = 1;
+}
+
+message WhiteboardPoint {
+  float x = 1;
+  float y = 2;
+}
+
+message WhiteboardEvent {
+  string stroke_id = 1;
+  string color_token = 2;
+  float width = 3;
+  repeated WhiteboardPoint points = 4;
+  bool clear_all = 5;
+}
+
+message ClipboardMessage {
+  oneof content {
+    string text = 1;
+    bytes png_image = 2;
+    FilePathList file_paths = 3;
+  }
+}
+
+message FilePathList {
+  repeated string paths = 1;
+}
+
+message FileControl {
+  string transfer_id = 1;
+  string path = 2;
+  uint64 offset = 3;
+  uint64 total_size = 4;
+  bytes sha256 = 5;
+  bool pause = 6;
+  bool cancel = 7;
+}

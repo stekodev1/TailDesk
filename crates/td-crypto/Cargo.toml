@@ -1,0 +1,24 @@
+﻿[package]
+name = "td-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = "0.5"
+ed25519-dalek = { version = "2.1", features = ["rand_core", "pkcs8"] }
+hmac = "0.12"
+rand = "0.8"
+rcgen = { version = "0.13", features = ["crypto", "ring"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+spake2 = "0.4"
+thiserror.workspace = true
+zeroize = { version = "1.8", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3.15"

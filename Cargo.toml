@@ -1,0 +1,74 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/td-common",
+    "crates/td-proto",
+    "crates/td-crypto",
+    "crates/td-transport",
+    "crates/td-capture",
+    "crates/td-codec",
+    "crates/td-input",
+    "crates/td-audio",
+    "crates/td-clipboard",
+    "crates/td-files",
+    "crates/td-discovery",
+    "crates/td-rate",
+    "crates/td-host",
+    "crates/td-client",
+    "crates/td-render",
+    "crates/td-ipc",
+    "crates/td-recorder",
+    "crates/td-testkit",
+    "bins/td-service",
+    "bins/td-agent",
+    "bins/td-cli",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["TailDesk Contributors"]
+repository = "https://github.com/stekodev1/TailDesk"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec", "rt"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+directories = "6.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+tracing-appender = "0.2"
+bytes = "1.9"
+clap = { version = "4.5", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.12", features = ["v4", "serde"] }
+td-common = { path = "crates/td-common" }
+td-proto = { path = "crates/td-proto" }
+td-crypto = { path = "crates/td-crypto" }
+td-transport = { path = "crates/td-transport" }
+td-capture = { path = "crates/td-capture" }
+td-codec = { path = "crates/td-codec" }
+td-input = { path = "crates/td-input" }
+td-audio = { path = "crates/td-audio" }
+td-clipboard = { path = "crates/td-clipboard" }
+td-files = { path = "crates/td-files" }
+td-discovery = { path = "crates/td-discovery" }
+td-rate = { path = "crates/td-rate" }
+td-host = { path = "crates/td-host" }
+td-client = { path = "crates/td-client" }
+td-render = { path = "crates/td-render" }
+td-ipc = { path = "crates/td-ipc" }
+td-recorder = { path = "crates/td-recorder" }
+td-testkit = { path = "crates/td-testkit" }

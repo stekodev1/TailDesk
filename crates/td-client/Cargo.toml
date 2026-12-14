@@ -1,0 +1,25 @@
+﻿[package]
+name = "td-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+quinn = "0.11"
+td-codec.workspace = true
+td-common.workspace = true
+td-crypto.workspace = true
+td-proto.workspace = true
+td-render.workspace = true
+td-transport.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+td-capture.workspace = true
+td-host.workspace = true
+td-testkit.workspace = true

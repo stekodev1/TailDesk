@@ -1,0 +1,2 @@
+# Allow TailDesk input injection via /dev/uinput for members of group input
+KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"

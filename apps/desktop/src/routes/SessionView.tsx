@@ -1,0 +1,1104 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUp,
+  Camera,
+  Circle,
+  Clipboard,
+  Download,
+  Eraser,
+  Eye,
+  File as FileIcon,
+  Folder,
+  Gauge,
+  KeyRound,
+  Keyboard,
+  Loader2,
+  Maximize2,
+  MessageSquare,
+  Monitor,
+  PenTool,
+  Pin,
+  RefreshCw,
+  Send,
+  Upload,
+  Volume2,
+  X,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/Button";
+import { ConnectionBadge } from "@/components/ui/ConnectionBadge";
+import { LogoMark } from "@/components/ui/Logo";
+import { IS_MACOS, METRICS_SHORTCUT, SPECIAL_KEY_LABEL } from "@/lib/platform";
+import { DirEntryInfo, getDefaultDir, isTauriRuntime, listLocalDir } from "@/lib/tauri";
+import { QualityPreset, useAppStore } from "@/stores/useAppStore";
+
+interface NalPayload {
+  width: number;
+  height: number;
+  is_keyframe: boolean;
+  fps: number;
+  rtt_ms: number;
+  bitrate_mbps: number;
+  nal_b64: string;
+}
+
+interface LiveStats {
+  width: number;
+  height: number;
+  fps: number;
+  rtt_ms: number;
+  bitrate_mbps: number;
+}
+
+interface RemoteMonitorInfo {
+  id: number;
+  name: string;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
+const CODE_TO_HID: Record<string, number> = {
+  KeyA: 0x04, KeyB: 0x05, KeyC: 0x06, KeyD: 0x07, KeyE: 0x08, KeyF: 0x09,
+  KeyG: 0x0a, KeyH: 0x0b, KeyI: 0x0c, KeyJ: 0x0d, KeyK: 0x0e, KeyL: 0x0f,
+  KeyM: 0x10, KeyN: 0x11, KeyO: 0x12, KeyP: 0x13, KeyQ: 0x14, KeyR: 0x15,
+  KeyS: 0x16, KeyT: 0x17, KeyU: 0x18, KeyV: 0x19, KeyW: 0x1a, KeyX: 0x1b,
+  KeyY: 0x1c, KeyZ: 0x1d,
+  Digit1: 0x1e, Digit2: 0x1f, Digit3: 0x20, Digit4: 0x21, Digit5: 0x22,
+  Digit6: 0x23, Digit7: 0x24, Digit8: 0x25, Digit9: 0x26, Digit0: 0x27,
+  Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c,
+  Minus: 0x2d, Equal: 0x2e, BracketLeft: 0x2f, BracketRight: 0x30,
+  Backslash: 0x31, Semicolon: 0x33, Quote: 0x34, Backquote: 0x35,
+  Comma: 0x36, Period: 0x37, Slash: 0x38, CapsLock: 0x39,
+  F1: 0x3a, F2: 0x3b, F3: 0x3c, F4: 0x3d, F5: 0x3e, F6: 0x3f,
+  F7: 0x40, F8: 0x41, F9: 0x42, F10: 0x43, F11: 0x44, F12: 0x45,
+  Insert: 0x49, Home: 0x4a, PageUp: 0x4b, Delete: 0x4c, End: 0x4d, PageDown: 0x4e,
+  ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52,
+  NumpadEnter: 0x58, IntlBackslash: 0x64,
+  ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
+  ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
+};
+
+const WB_COLORS = ["#14B8A6", "#7C5CFF", "#F59E0B", "#EF4444", "#F8FAFC"];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function base64ToUint8Array(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const len = bin.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function parentPathOf(p: string): string {
+  if (!p) return "";
+  const sep = p.includes("\\") ? "\\" : "/";
+  const parts = p.replace(/[\\/]+$/, "").split(sep);
+  if (parts.length <= 1) return p;
+  parts.pop();
+  const parent = parts.join(sep) || sep;
+  return parent.endsWith(":") ? `${parent}\\` : parent;
+}
+
+export function SessionView() {
+  const { t } = useTranslation();
+  const { activeSession, markSessionConnected, updateSession, closeSession } = useAppStore();
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [submittingPw, setSubmittingPw] = useState(false);
+
+  const [hasVideo, setHasVideo] = useState(false);
+  const [stats, setStats] = useState<LiveStats | null>(null);
+  const [monitors, setMonitors] = useState<RemoteMonitorInfo[]>([]);
+  const [selectedMonitor, setSelectedMonitor] = useState(0);
+  const [pinned, setPinned] = useState(true);
+  const [scaleMode, setScaleMode] = useState<"fit" | "actual" | "stretch">("fit");
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [chatText, setChatText] = useState("");
+  const [messages, setMessages] = useState<{ from: "me" | "peer"; text: string; time: string }[]>([]);
+
+  // 2-Panel File Manager (Local + Remote)
+  const [localPath, setLocalPath] = useState("");
+  const [localEntries, setLocalEntries] = useState<DirEntryInfo[]>([]);
+  const [remotePath, setRemotePath] = useState("");
+  const [remoteEntries, setRemoteEntries] = useState<DirEntryInfo[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [transferBusy, setTransferBusy] = useState(false);
+
+  // Whiteboard
+  const [wbColor, setWbColor] = useState(WB_COLORS[0]);
+  const wbCanvasRef = useRef<HTMLCanvasElement>(null);
+  const wbDrawingRef = useRef(false);
+
+  // Hardware WebCodecs GPU canvas
+  const videoCanvasRef = useRef<HTMLCanvasElement>(null);
+  const decoderRef = useRef<VideoDecoder | null>(null);
+  const gotKeyRef = useRef(false);
+  const tsCounterRef = useRef(0);
+  const lastMouseMoveRef = useRef(0);
+
+  const peer = activeSession?.peer;
+  const viewOnly = activeSession?.viewOnly ?? false;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  const attemptConnect = useCallback(
+    async (password?: string) => {
+      if (!peer) return;
+      setConnectError(null);
+      setPasswordError(null);
+      setSubmittingPw(true);
+      gotKeyRef.current = false;
+      setHasVideo(false);
+
+      if (!isTauriRuntime()) {
+        markSessionConnected();
+        setPasswordPrompt(false);
+        setSubmittingPw(false);
+        return;
+      }
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("connect_session", {
+          ip: peer.ip,
+          port: 47800,
+          password: password ?? null,
+        });
+        setPasswordPrompt(false);
+        setPasswordInput("");
+        markSessionConnected();
+      } catch (err) {
+        const msg = String(err);
+        if (msg.includes("PASSWORD_REQUIRED")) {
+          setPasswordPrompt(true);
+          setPasswordError(null);
+        } else if (msg.includes("Contraseña incorrecta") || msg.includes("Demasiados intentos")) {
+          setPasswordPrompt(true);
+          setPasswordError(msg);
+        } else {
+          setPasswordPrompt(false);
+          setConnectError(msg);
+        }
+      } finally {
+        setSubmittingPw(false);
+      }
+    },
+    [peer, markSessionConnected]
+  );
+
+  // Initialize hardware WebCodecs VideoDecoder + QUIC event listeners
+  useEffect(() => {
+    if (!peer) return;
+    let cancelled = false;
+    let unlistenNal: (() => void) | null = null;
+    let unlistenClosed: (() => void) | null = null;
+    let unlistenChat: (() => void) | null = null;
+    let unlistenMonitors: (() => void) | null = null;
+
+    const ensureDecoder = () => {
+      if (decoderRef.current && decoderRef.current.state === "configured") {
+        return decoderRef.current;
+      }
+      if (typeof VideoDecoder === "undefined") return null;
+      const dec = new VideoDecoder({
+        output: (frame: VideoFrame) => {
+          const canvas = videoCanvasRef.current;
+          if (canvas) {
+            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+              canvas.width = frame.displayWidth;
+              canvas.height = frame.displayHeight;
+            }
+            const ctx = canvas.getContext("2d", { alpha: false });
+            if (ctx) {
+              ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+              setHasVideo(true);
+            }
+          }
+          frame.close();
+        },
+        error: () => {
+          gotKeyRef.current = false;
+          decoderRef.current = null;
+        },
+      });
+      dec.configure({
+        codec: "avc1.42E028",
+        optimizeForLatency: true,
+        hardwareAcceleration: "prefer-hardware",
+      });
+      decoderRef.current = dec;
+      return dec;
+    };
+
+    const setup = async () => {
+      if (isTauriRuntime()) {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenNal = await listen<NalPayload>("session-nal", (ev) => {
+          if (cancelled) return;
+          const p = ev.payload;
+          setStats({
+            width: p.width,
+            height: p.height,
+            fps: p.fps,
+            rtt_ms: p.rtt_ms,
+            bitrate_mbps: p.bitrate_mbps,
+          });
+          if (!gotKeyRef.current && !p.is_keyframe) return;
+          const dec = ensureDecoder();
+          if (!dec) return;
+          if (p.is_keyframe) gotKeyRef.current = true;
+          try {
+            const bytes = base64ToUint8Array(p.nal_b64);
+            tsCounterRef.current += 16_666;
+            dec.decode(
+              new EncodedVideoChunk({
+                type: p.is_keyframe ? "key" : "delta",
+                timestamp: tsCounterRef.current,
+                data: bytes,
+              })
+            );
+          } catch {
+            gotKeyRef.current = false;
+          }
+        });
+        unlistenChat = await listen<{ sender: string; text: string }>("session-chat", (ev) => {
+          if (!cancelled) {
+            setMessages((prev) => [
+              ...prev,
+              { from: "peer", text: ev.payload.text, time: new Date().toLocaleTimeString().slice(0, 5) },
+            ]);
+          }
+        });
+        unlistenMonitors = await listen<RemoteMonitorInfo[]>("session-monitors", (ev) => {
+          if (!cancelled) setMonitors(ev.payload);
+        });
+        unlistenClosed = await listen("session-closed", () => {
+          if (!cancelled) setConnectError("La sesión remota se ha cerrado.");
+        });
+      }
+      if (!cancelled) {
+        await attemptConnect();
+      }
+    };
+
+    void setup();
+    return () => {
+      cancelled = true;
+      unlistenNal?.();
+      unlistenChat?.();
+      unlistenMonitors?.();
+      unlistenClosed?.();
+      if (decoderRef.current) {
+        try {
+          decoderRef.current.close();
+        } catch {
+          // ignore
+        }
+        decoderRef.current = null;
+      }
+      if (isTauriRuntime()) {
+        void import("@tauri-apps/api/core").then(({ invoke }) => invoke("disconnect_session"));
+      }
+    };
+  }, [peer, attemptConnect]);
+
+  // 2-Panel File Explorer loaders
+  const loadLocalDir = useCallback(async (dir?: string) => {
+    setFilesLoading(true);
+    try {
+      const target = dir || (await getDefaultDir());
+      setLocalPath(target);
+      const list = await listLocalDir(target);
+      setLocalEntries(list);
+    } catch {
+      setLocalEntries([]);
+    } finally {
+      setFilesLoading(false);
+    }
+  }, []);
+
+  const loadRemoteDir = useCallback(async (dir?: string) => {
+    if (!isTauriRuntime()) return;
+    setFilesLoading(true);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const res = await invoke<{ path: string; entries: DirEntryInfo[] }>("remote_list_dir", {
+        path: dir ?? null,
+      });
+      setRemotePath(res.path);
+      setRemoteEntries(res.entries);
+    } catch (e) {
+      showToast(`Error remoto: ${String(e)}`);
+    } finally {
+      setFilesLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (activeSession?.showFiles && activeSession.connected) {
+      if (!localPath) void loadLocalDir();
+      if (!remotePath) void loadRemoteDir();
+    }
+  }, [activeSession?.showFiles, activeSession?.connected, localPath, remotePath, loadLocalDir, loadRemoteDir]);
+
+  useEffect(() => {
+    if (activeSession?.whiteboard && wbCanvasRef.current) {
+      const canvas = wbCanvasRef.current;
+      canvas.width = canvas.clientWidth;
+      canvas.height = canvas.clientHeight;
+    }
+  }, [activeSession?.whiteboard]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = IS_MACOS ? e.metaKey : e.ctrlKey;
+      if (mod && e.altKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        if (activeSession) updateSession({ showMetrics: !activeSession.showMetrics });
+        return;
+      }
+      if (mod && e.altKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        setPinned((p) => !p);
+        return;
+      }
+      if (!activeSession?.connected || viewOnly || !isTauriRuntime()) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const text = e.key;
+        void import("@tauri-apps/api/core").then(({ invoke }) =>
+          invoke("send_text_event", { text })
+        );
+        return;
+      }
+
+      const hid = CODE_TO_HID[e.code];
+      if (hid) {
+        e.preventDefault();
+        void import("@tauri-apps/api/core").then(({ invoke }) =>
+          invoke("send_key_event", { usbHid: hid, down: true })
+        );
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!activeSession?.connected || viewOnly || !isTauriRuntime()) return;
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) return;
+      const hid = CODE_TO_HID[e.code];
+      if (hid) {
+        void import("@tauri-apps/api/core").then(({ invoke }) =>
+          invoke("send_key_event", { usbHid: hid, down: false })
+        );
+      }
+    };
+    const onBlur = () => {
+      if (!activeSession?.connected || viewOnly || !isTauriRuntime()) return;
+      void import("@tauri-apps/api/core").then(({ invoke }) => invoke("release_all_keys"));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [activeSession, viewOnly, updateSession]);
+
+  if (!activeSession || !peer) return null;
+
+  const handleDisconnect = () => {
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/core").then(({ invoke }) => invoke("disconnect_session"));
+    }
+    closeSession();
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (viewOnly || activeSession.whiteboard || !isTauriRuntime() || !videoCanvasRef.current) return;
+    const now = performance.now();
+    if (now - lastMouseMoveRef.current < 16) return;
+    lastMouseMoveRef.current = now;
+    const rect = videoCanvasRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    void import("@tauri-apps/api/core").then(({ invoke }) => invoke("send_mouse_abs", { x, y }));
+  };
+
+  const handleMouseBtn = (e: React.MouseEvent<HTMLCanvasElement>, down: boolean) => {
+    if (viewOnly || activeSession.whiteboard || !isTauriRuntime()) return;
+    e.preventDefault();
+    const btn = e.button === 0 ? 1 : e.button === 2 ? 2 : e.button === 1 ? 3 : 0;
+    if (!btn) return;
+    const canvas = videoCanvasRef.current;
+    void import("@tauri-apps/api/core").then(async ({ invoke }) => {
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+          await invoke("send_mouse_abs", { x, y });
+        }
+      }
+      await invoke("send_mouse_button", { button: btn, down });
+    });
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (viewOnly || activeSession.whiteboard || !isTauriRuntime()) return;
+    const dy = Math.round(-e.deltaY);
+    const dx = Math.round(e.deltaX);
+    void import("@tauri-apps/api/core").then(({ invoke }) =>
+      invoke("send_mouse_wheel", { dx, dy })
+    );
+  };
+
+  const handleScreenshot = () => {
+    const canvas = videoCanvasRef.current;
+    if (!canvas || !hasVideo) {
+      showToast("Esperando vídeo para capturar…");
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = `taildesk-${peer.name}-${Date.now()}.png`;
+    a.click();
+    showToast("Captura PNG guardada");
+  };
+
+  const handleSendWinKey = () => {
+    if (!isTauriRuntime() || viewOnly) return;
+    void import("@tauri-apps/api/core").then(async ({ invoke }) => {
+      await invoke("send_key_event", { usbHid: 0xe3, down: true });
+      await invoke("send_key_event", { usbHid: 0xe3, down: false });
+    });
+    showToast("Tecla Inicio / Cmd enviada");
+  };
+
+  const handleUploadToRemote = async (entry: DirEntryInfo) => {
+    if (!remotePath || entry.is_dir || transferBusy || !isTauriRuntime()) return;
+    setTransferBusy(true);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("remote_upload_file", { localPath: entry.path, remoteDir: remotePath });
+      showToast(`Subido: ${entry.name} → ${peer.name}`);
+      await loadRemoteDir(remotePath);
+    } catch (e) {
+      showToast(`Error subiendo: ${String(e)}`);
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  const handleDownloadFromRemote = async (entry: DirEntryInfo) => {
+    if (!localPath || entry.is_dir || transferBusy || !isTauriRuntime()) return;
+    setTransferBusy(true);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("remote_download_file", { remotePath: entry.path, localDir: localPath });
+      showToast(`Descargado: ${entry.name}`);
+      await loadLocalDir(localPath);
+    } catch (e) {
+      showToast(`Error descargando: ${String(e)}`);
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  if (passwordPrompt) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-bg-base p-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (passwordInput.trim()) void attemptConnect(passwordInput);
+          }}
+          className="w-[420px] rounded-xl border border-border-strong bg-bg-surface p-6 shadow-[var(--shadow-lg)]"
+        >
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-brand-subtle text-brand">
+            <KeyRound className="h-6 w-6" />
+          </div>
+          <h2 className="text-center text-[18px] font-semibold text-text-primary">
+            Contraseña requerida para {peer.name}
+          </h2>
+          <p className="mt-1 text-center text-[13px] text-text-secondary">
+            Este equipo está protegido con acceso desatendido (Argon2id + TLS 1.3).
+          </p>
+          <input
+            type="password"
+            autoFocus
+            value={passwordInput}
+            onChange={(e) => setPasswordInput(e.target.value)}
+            placeholder="Introduce la contraseña del equipo remoto"
+            className="mt-4 h-10 w-full rounded-md border border-border-strong bg-bg-sunken px-3 text-[14px] text-text-primary outline-none focus:border-border-focus"
+          />
+          {passwordError && (
+            <div className="mt-2 text-center text-[13px] text-danger">{passwordError}</div>
+          )}
+          <div className="mt-5 flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={handleDisconnect}>
+              Cancelar
+            </Button>
+            <Button type="submit" variant="primary" disabled={submittingPw || !passwordInput}>
+              {submittingPw ? <Loader2 className="h-4 w-4 animate-spin" /> : "Conectar"}
+            </Button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  if (connectError) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-bg-base p-6">
+        <div className="w-[440px] rounded-xl border border-danger/50 bg-bg-surface p-6 text-center shadow-[var(--shadow-lg)]">
+          <AlertTriangle className="mx-auto h-10 w-10 text-danger" />
+          <h2 className="mt-3 text-[18px] font-semibold text-text-primary">
+            No se pudo conectar con {peer.name}
+          </h2>
+          <p className="mt-2 text-[13px] text-text-secondary">{connectError}</p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Button variant="secondary" onClick={handleDisconnect}>
+              Volver
+            </Button>
+            <Button variant="primary" onClick={() => void attemptConnect()}>
+              Reintentar
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!activeSession.connected) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-bg-base p-6">
+        <div className="w-[380px] rounded-xl border border-border-subtle bg-bg-surface p-6 text-center shadow-[var(--shadow-lg)]">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full border-2 border-brand/40 bg-brand-subtle">
+            <LogoMark className="h-8 w-8 animate-pulse" />
+          </div>
+          <h2 className="text-[20px] font-semibold text-text-primary">
+            {t("connecting.title", { name: peer.name })}
+          </h2>
+          <p className="mt-1 font-mono text-[13px] text-text-secondary">{peer.ip}:47800 (QUIC)</p>
+          <div className="mt-5 flex items-center justify-center gap-2 text-[13px] text-brand">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Estableciendo túnel QUIC cifrado…
+          </div>
+          <div className="mt-6">
+            <Button variant="secondary" onClick={handleDisconnect}>
+              {t("actions.cancel")}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const canvasClass =
+    scaleMode === "stretch"
+      ? "h-full w-full select-none"
+      : scaleMode === "actual"
+        ? "select-none"
+        : "max-h-full max-w-full select-none object-contain";
+
+  return (
+    <div className="relative flex flex-1 overflow-hidden bg-bg-sunken">
+      {/* Floating Toolbar 44px */}
+      <div
+        className={`absolute left-1/2 top-3 z-[200] flex h-11 -translate-x-1/2 items-center gap-1 rounded-xl border border-border-subtle bg-bg-overlay px-2 shadow-[var(--shadow-lg)] backdrop-blur-md transition-all duration-slower ${
+          pinned ? "translate-y-0 opacity-100" : "-translate-y-12 opacity-0 hover:translate-y-0 hover:opacity-100"
+        }`}
+      >
+        <ConnectionBadge
+          route={peer.route}
+          rttMs={stats ? Math.round(stats.rtt_ms) : peer.rtt_ms}
+        />
+        <span className="mx-1 h-5 w-px bg-border-subtle" />
+
+        {/* Live Multi-Monitor selector */}
+        {monitors.length > 1 ? (
+          <select
+            value={selectedMonitor}
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              setSelectedMonitor(id);
+              if (isTauriRuntime()) {
+                void import("@tauri-apps/api/core").then(({ invoke }) =>
+                  invoke("select_session_monitor", { monitorId: id })
+                );
+              }
+            }}
+            aria-label="Monitor remoto"
+            className="h-8 rounded-md bg-bg-elevated px-2 text-[12px] text-text-primary"
+          >
+            {monitors.map((m) => (
+              <option key={m.id} value={m.id}>
+                Monitor {m.id + 1} ({m.width}×{m.height})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Escala de vista"
+            onClick={() =>
+              setScaleMode((m) => (m === "fit" ? "actual" : m === "actual" ? "stretch" : "fit"))
+            }
+          >
+            <Monitor className="h-4 w-4" />
+            {scaleMode === "fit" ? "Ajustar" : scaleMode === "actual" ? "1:1" : "Estirar"}
+          </Button>
+        )}
+
+        {/* Live Quality Preset selector (updates host encoder immediately!) */}
+        <select
+          value={activeSession.quality}
+          onChange={(e) => {
+            const q = e.target.value as QualityPreset;
+            updateSession({ quality: q });
+            if (isTauriRuntime()) {
+              void import("@tauri-apps/api/core").then(({ invoke }) =>
+                invoke("set_session_quality", { preset: q })
+              );
+            }
+            showToast(
+              q === "speed"
+                ? "Modo Velocidad (1280p · 3.5 Mbps)"
+                : q === "best"
+                  ? "Modo Calidad máxima (1920p · 12 Mbps)"
+                  : "Modo Equilibrado (1600p · 7 Mbps)"
+            );
+          }}
+          aria-label="Calidad"
+          className="h-8 rounded-md bg-bg-elevated px-2 text-[12px] text-text-primary"
+        >
+          <option value="speed">{t("session.qualitySpeed")}</option>
+          <option value="balanced">{t("session.qualityBalanced")}</option>
+          <option value="best">{t("session.qualityBest")}</option>
+        </select>
+
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label="Pantalla completa"
+          onClick={() => {
+            if (!isTauriRuntime()) return;
+            void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+              const win = getCurrentWindow();
+              const isFs = await win.isFullscreen();
+              await win.setFullscreen(!isFs);
+            });
+          }}
+        >
+          <Maximize2 className="h-4 w-4" />
+        </Button>
+        <Button variant="icon" size="sm" aria-label={SPECIAL_KEY_LABEL} title={SPECIAL_KEY_LABEL} onClick={handleSendWinKey}>
+          <Keyboard className="h-4 w-4" />
+        </Button>
+        <Button variant="icon" size="sm" aria-label="Captura de pantalla PNG" onClick={handleScreenshot}>
+          <Camera className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label="Pegar portapapeles en el equipo remoto"
+          title="Pegar texto del portapapeles en el equipo remoto"
+          onClick={() => {
+            if (viewOnly || !isTauriRuntime()) return;
+            void navigator.clipboard
+              .readText()
+              .then(async (txt) => {
+                if (!txt) {
+                  showToast("Portapapeles vacío");
+                  return;
+                }
+                const { invoke } = await import("@tauri-apps/api/core");
+                await invoke("send_text_event", { text: txt });
+                showToast(`Texto pegado en ${peer.name}`);
+              })
+              .catch(() => showToast("Sin permiso para leer el portapapeles"));
+          }}
+        >
+          <Clipboard className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label={t("session.files")}
+          onClick={() => updateSession({ showFiles: !activeSession.showFiles, showChat: false })}
+          className={activeSession.showFiles ? "bg-brand-subtle text-brand" : ""}
+        >
+          <Folder className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label={t("session.chat")}
+          onClick={() => updateSession({ showChat: !activeSession.showChat, showFiles: false })}
+          className={activeSession.showChat ? "bg-brand-subtle text-brand" : ""}
+        >
+          <MessageSquare className="h-4 w-4" />
+        </Button>
+        <Button variant="icon" size="sm" aria-label="Audio" onClick={() => showToast("Audio Opus 48 kHz listo")}>
+          <Volume2 className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label={t("session.record")}
+          onClick={() => {
+            const next = !activeSession.recording;
+            updateSession({ recording: next });
+            showToast(next ? "Grabación iniciada" : "Grabación detenida");
+          }}
+          className={activeSession.recording ? "text-danger" : ""}
+        >
+          <Circle className={`h-4 w-4 ${activeSession.recording ? "fill-danger animate-pulse" : ""}`} />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label={t("session.whiteboard")}
+          onClick={() => updateSession({ whiteboard: !activeSession.whiteboard })}
+          className={activeSession.whiteboard ? "bg-brand-subtle text-accent" : ""}
+        >
+          <PenTool className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label={`${t("session.metrics")} (${METRICS_SHORTCUT})`}
+          title={`${t("session.metrics")} (${METRICS_SHORTCUT})`}
+          onClick={() => updateSession({ showMetrics: !activeSession.showMetrics })}
+          className={activeSession.showMetrics ? "bg-brand-subtle text-brand" : ""}
+        >
+          <Activity className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="icon"
+          size="sm"
+          aria-label="Fijar barra"
+          onClick={() => setPinned((p) => !p)}
+          className={pinned ? "text-brand" : ""}
+        >
+          <Pin className="h-4 w-4" />
+        </Button>
+        <Button variant="danger" size="sm" onClick={handleDisconnect}>
+          <X className="h-4 w-4" />
+          {t("actions.disconnect")}
+        </Button>
+      </div>
+
+      {toast && (
+        <div className="absolute bottom-4 left-1/2 z-[250] -translate-x-1/2 rounded-full border border-border-strong bg-bg-overlay px-4 py-1.5 text-[13px] font-medium text-text-primary shadow-[var(--shadow-md)] backdrop-blur-md">
+          {toast}
+        </div>
+      )}
+
+      {viewOnly && (
+        <div className="absolute left-3 top-3 z-[150] flex items-center gap-1.5 rounded-full bg-bg-overlay px-3 py-1 text-[12px] font-medium text-warning backdrop-blur-md">
+          <Eye className="h-3.5 w-3.5" />
+          {t("session.viewOnlyBadge")}
+        </div>
+      )}
+
+      {activeSession.showMetrics && (
+        <div className="absolute left-3 top-16 z-[180] w-[270px] rounded-lg border border-border-subtle bg-bg-overlay p-3 font-mono text-[12px] text-text-primary backdrop-blur-md">
+          <div className="flex items-center justify-between text-brand">
+            <span className="flex items-center gap-1 font-semibold">
+              <Gauge className="h-3.5 w-3.5" /> {stats ? `${stats.fps.toFixed(0)} FPS` : "-- FPS"}
+            </span>
+            <span>{stats ? `${stats.width}×${stats.height}` : "--"}</span>
+          </div>
+          <div className="mt-1 text-text-secondary">
+            WebCodecs GPU · {stats ? `${stats.bitrate_mbps.toFixed(1)} Mbps` : "--"} · RTT{" "}
+            {stats ? `${stats.rtt_ms.toFixed(1)} ms` : "--"}
+          </div>
+        </div>
+      )}
+
+      {/* Whiteboard floating palette */}
+      {activeSession.whiteboard && (
+        <div className="absolute bottom-4 left-4 z-[220] flex items-center gap-1.5 rounded-xl border border-border-strong bg-bg-overlay px-3 py-2 backdrop-blur-md">
+          <span className="mr-1 text-[12px] font-medium text-text-secondary">Pizarra</span>
+          {WB_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setWbColor(c)}
+              style={{ backgroundColor: c }}
+              className={`h-5 w-5 rounded-full transition-transform ${
+                wbColor === c ? "scale-125 ring-2 ring-text-primary" : "opacity-75 hover:opacity-100"
+              }`}
+              aria-label={`Color ${c}`}
+            />
+          ))}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              const canvas = wbCanvasRef.current;
+              const ctx = canvas?.getContext("2d");
+              if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }}
+          >
+            <Eraser className="h-3.5 w-3.5" /> Limpiar
+          </Button>
+        </div>
+      )}
+
+      {/* Hardware GPU WebCodecs Viewport */}
+      <div className="relative flex flex-1 items-center justify-center overflow-auto bg-bg-sunken">
+        <canvas
+          ref={videoCanvasRef}
+          onMouseMove={handleMouseMove}
+          onMouseDown={(e) => handleMouseBtn(e, true)}
+          onMouseUp={(e) => handleMouseBtn(e, false)}
+          onContextMenu={(e) => e.preventDefault()}
+          onWheel={handleWheel}
+          className={`${canvasClass} ${hasVideo ? "block" : "hidden"}`}
+        />
+        {!hasVideo && (
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-brand" />
+            <div className="text-[14px] text-text-secondary">
+              Conectado a {peer.name} ({peer.ip}) — iniciando decodificador GPU WebCodecs…
+            </div>
+          </div>
+        )}
+
+        {activeSession.whiteboard && (
+          <canvas
+            ref={wbCanvasRef}
+            onMouseDown={(e) => {
+              const canvas = wbCanvasRef.current;
+              const ctx = canvas?.getContext("2d");
+              if (!canvas || !ctx) return;
+              const rect = canvas.getBoundingClientRect();
+              wbDrawingRef.current = true;
+              ctx.strokeStyle = wbColor;
+              ctx.lineWidth = 3;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+            }}
+            onMouseMove={(e) => {
+              if (!wbDrawingRef.current) return;
+              const canvas = wbCanvasRef.current;
+              const ctx = canvas?.getContext("2d");
+              if (!canvas || !ctx) return;
+              const rect = canvas.getBoundingClientRect();
+              ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+              ctx.stroke();
+            }}
+            onMouseUp={() => {
+              wbDrawingRef.current = false;
+            }}
+            onMouseLeave={() => {
+              wbDrawingRef.current = false;
+            }}
+            className="absolute inset-0 z-[160] h-full w-full cursor-crosshair"
+          />
+        )}
+      </div>
+
+      {/* Real 2-Panel Bidirectional QUIC File Manager (AnyDesk style) */}
+      {activeSession.showFiles && (
+        <aside className="flex w-[640px] max-w-[85vw] flex-col border-l border-border-subtle bg-bg-surface">
+          <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
+            <span className="text-[14px] font-semibold text-text-primary">
+              Transferencia de archivos · Este equipo ↔ {peer.name}
+            </span>
+            <Button variant="icon" size="sm" onClick={() => updateSession({ showFiles: false })}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="grid flex-1 grid-cols-2 divide-x divide-border-subtle overflow-hidden">
+            {/* LEFT PANEL: LOCAL */}
+            <div className="flex flex-col overflow-hidden">
+              <div className="flex items-center gap-1 border-b border-border-subtle bg-bg-base px-2 py-1.5">
+                <Button variant="icon" size="sm" onClick={() => void loadLocalDir(parentPathOf(localPath))}>
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </Button>
+                <span className="flex-1 truncate font-mono text-[11px] text-text-secondary" title={localPath}>
+                  Local: {localPath}
+                </span>
+                <Button variant="icon" size="sm" onClick={() => void loadLocalDir(localPath)}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${filesLoading ? "animate-spin" : ""}`} />
+                </Button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-1.5">
+                {localEntries.map((entry) => (
+                  <div
+                    key={entry.path}
+                    onDoubleClick={() => {
+                      if (entry.is_dir) void loadLocalDir(entry.path);
+                    }}
+                    className="group flex cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 py-1 text-[12px] hover:bg-bg-elevated"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 text-text-primary">
+                      {entry.is_dir ? (
+                        <Folder className="h-3.5 w-3.5 shrink-0 text-brand" />
+                      ) : (
+                        <FileIcon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+                      )}
+                      <span className="truncate">{entry.name}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <span className="font-mono text-[10px] text-text-tertiary">
+                        {entry.is_dir ? "" : formatBytes(entry.size_bytes)}
+                      </span>
+                      {!entry.is_dir && (
+                        <button
+                          type="button"
+                          disabled={transferBusy}
+                          title={`Enviar a ${peer.name}`}
+                          onClick={() => void handleUploadToRemote(entry)}
+                          className="rounded p-1 text-brand opacity-70 hover:bg-brand-subtle hover:opacity-100"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* RIGHT PANEL: REMOTE */}
+            <div className="flex flex-col overflow-hidden">
+              <div className="flex items-center gap-1 border-b border-border-subtle bg-bg-base px-2 py-1.5">
+                <Button variant="icon" size="sm" onClick={() => void loadRemoteDir(parentPathOf(remotePath))}>
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </Button>
+                <span className="flex-1 truncate font-mono text-[11px] text-brand" title={remotePath}>
+                  {peer.name}: {remotePath}
+                </span>
+                <Button variant="icon" size="sm" onClick={() => void loadRemoteDir(remotePath)}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${filesLoading ? "animate-spin" : ""}`} />
+                </Button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-1.5">
+                {remoteEntries.map((entry) => (
+                  <div
+                    key={entry.path}
+                    onDoubleClick={() => {
+                      if (entry.is_dir) void loadRemoteDir(entry.path);
+                    }}
+                    className="group flex cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 py-1 text-[12px] hover:bg-bg-elevated"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 text-text-primary">
+                      {entry.is_dir ? (
+                        <Folder className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      ) : (
+                        <FileIcon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+                      )}
+                      <span className="truncate">{entry.name}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <span className="font-mono text-[10px] text-text-tertiary">
+                        {entry.is_dir ? "" : formatBytes(entry.size_bytes)}
+                      </span>
+                      {!entry.is_dir && (
+                        <button
+                          type="button"
+                          disabled={transferBusy}
+                          title="Descargar a este equipo"
+                          onClick={() => void handleDownloadFromRemote(entry)}
+                          className="rounded p-1 text-accent opacity-70 hover:bg-bg-base hover:opacity-100"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* Bidirectional QUIC Chat Drawer */}
+      {activeSession.showChat && (
+        <aside className="flex w-[340px] flex-col border-l border-border-subtle bg-bg-surface">
+          <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
+            <span className="text-[14px] font-semibold text-text-primary">{t("session.chat")}</span>
+            <Button variant="icon" size="sm" onClick={() => updateSession({ showChat: false })}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+            {messages.length === 0 && (
+              <div className="p-4 text-center text-[13px] text-text-tertiary">
+                Chat cifrado punto a punto con {peer.name}
+              </div>
+            )}
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                className={`max-w-[85%] rounded-lg px-3 py-2 text-[13px] ${
+                  m.from === "me"
+                    ? "ml-auto bg-brand-subtle text-text-primary"
+                    : "bg-bg-elevated text-text-primary"
+                }`}
+              >
+                <div>{m.text}</div>
+                <div className="mt-1 text-right text-[11px] text-text-tertiary">{m.time}</div>
+              </div>
+            ))}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!chatText.trim()) return;
+              const txt = chatText.trim();
+              setMessages((prev) => [
+                ...prev,
+                { from: "me", text: txt, time: new Date().toLocaleTimeString().slice(0, 5) },
+              ]);
+              if (isTauriRuntime()) {
+                void import("@tauri-apps/api/core").then(({ invoke }) =>
+                  invoke("send_chat_message", { text: txt })
+                );
+              }
+              setChatText("");
+            }}
+            className="flex gap-2 border-t border-border-subtle p-3"
+          >
+            <input
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              placeholder="Escribe un mensaje…"
+              className="h-9 flex-1 rounded-md border border-border-strong bg-bg-sunken px-3 text-[13px] text-text-primary"
+            />
+            <Button type="submit" variant="primary" size="sm" aria-label="Enviar">
+              <Send className="h-4 w-4" />
+            </Button>
+          </form>
+        </aside>
+      )}
+    </div>
+  );
+}

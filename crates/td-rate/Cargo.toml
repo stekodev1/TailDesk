@@ -1,0 +1,15 @@
+﻿[package]
+name = "td-rate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reed-solomon-erasure = "6.0"
+serde.workspace = true
+td-discovery.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

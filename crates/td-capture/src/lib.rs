@@ -15,7 +15,9 @@ pub mod win_gdi;
 use std::time::Duration;
 use thiserror::Error;
 #[cfg(any(windows, target_os = "macos"))]
-use tracing::{info, warn};
+use tracing::info;
+#[cfg(windows)]
+use tracing::warn;
 
 pub use cursor::{hash_cursor_shape, CursorPosition, CursorShapeCache, CursorShapeData};
 pub use static_detect::{fast_frame_fingerprint, FrameChange, StaticScreenDetector};

@@ -337,6 +337,7 @@ fn read_os_clipboard_text() -> Option<String> {
 }
 
 fn write_os_clipboard_text(text: &str) {
+    #[cfg(any(windows, target_os = "macos"))]
     use std::io::Write;
     #[cfg(target_os = "macos")]
     {

@@ -5,7 +5,10 @@ pub mod error;
 pub mod identity;
 pub mod trust;
 
-pub use auth::{hash_password, verify_password, AuthRateLimiter, PakeClient, PakeHost};
+pub use auth::{
+    compute_fingerprint_bound_auth, compute_verification_code, hash_password,
+    verify_fingerprint_bound_auth, verify_password, AuthRateLimiter, PakeClient, PakeHost,
+};
 pub use error::{CryptoError, CryptoResult};
 pub use identity::{
     device_id_from_pubkey, fingerprint_from_bytes, fingerprint_from_pubkey, format_device_id,
@@ -131,5 +134,35 @@ mod tests {
         assert!(rl
             .check_blocked("peer-1", t0 + Duration::from_secs(32))
             .is_none());
+    }
+
+    #[test]
+    fn fingerprint_bound_auth_rejects_mitm_tampering_and_verification_code_matches() {
+        let key = b"derived-argon2id-key-32-bytes!!!";
+        let nonce = b"random-session-nonce-16";
+        let fp_a = "7F3A-91C2-0B44-E6D1";
+        let fp_b = "11AA-22BB-33CC-44DD";
+        let sid = "sess-42";
+
+        let proof = compute_fingerprint_bound_auth(key, nonce, fp_a, fp_b, sid);
+        assert!(verify_fingerprint_bound_auth(
+            key, nonce, fp_a, fp_b, sid, &proof
+        ));
+
+        // MITM swapping peer fingerprint MUST fail verification
+        assert!(!verify_fingerprint_bound_auth(
+            key,
+            nonce,
+            fp_a,
+            "DEAD-BEEF-0000-1111",
+            sid,
+            &proof
+        ));
+
+        // Section 10.4 6-char verification code is identical on both peers
+        let code_ab = compute_verification_code(fp_a, fp_b);
+        let code_ba = compute_verification_code(fp_b, fp_a);
+        assert_eq!(code_ab, code_ba);
+        assert_eq!(code_ab.len(), 7); // XXX-XXX
     }
 }

@@ -179,3 +179,63 @@ impl AuthRateLimiter {
         self.entries.remove(key);
     }
 }
+
+/// Section 10.2: Compute an HMAC-SHA256 authentication proof bound to both peers' DTLS/TLS
+/// fingerprints and the session ID, preventing any signaling-server MITM from swapping SDP/certs.
+pub fn compute_fingerprint_bound_auth(
+    derived_key: &[u8],
+    nonce: &[u8],
+    fp_a: &str,
+    fp_b: &str,
+    session_id: &str,
+) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(derived_key).expect("HMAC accepts any key length");
+    mac.update(b"taildesk-auth-v1:");
+    mac.update(nonce);
+    mac.update(b"|");
+    mac.update(fp_a.as_bytes());
+    mac.update(b"|");
+    mac.update(fp_b.as_bytes());
+    mac.update(b"|");
+    mac.update(session_id.as_bytes());
+    mac.finalize().into_bytes().to_vec()
+}
+
+/// Constant-time verification of a fingerprint-bound HMAC proof (Section 10.2).
+pub fn verify_fingerprint_bound_auth(
+    derived_key: &[u8],
+    nonce: &[u8],
+    fp_a: &str,
+    fp_b: &str,
+    session_id: &str,
+    proof: &[u8],
+) -> bool {
+    let mut mac = HmacSha256::new_from_slice(derived_key).expect("HMAC accepts any key length");
+    mac.update(b"taildesk-auth-v1:");
+    mac.update(nonce);
+    mac.update(b"|");
+    mac.update(fp_a.as_bytes());
+    mac.update(b"|");
+    mac.update(fp_b.as_bytes());
+    mac.update(b"|");
+    mac.update(session_id.as_bytes());
+    mac.verify_slice(proof).is_ok()
+}
+
+/// Section 10.4: Derive a 6-character human verification code (e.g. `7F3-A91`) from
+/// `SHA-256(fp_a || fp_b)` (order-independent) so both peers see the exact same code.
+pub fn compute_verification_code(fp_a: &str, fp_b: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let (first, second) = if fp_a <= fp_b {
+        (fp_a, fp_b)
+    } else {
+        (fp_b, fp_a)
+    };
+    let mut h = Sha256::new();
+    h.update(first.as_bytes());
+    h.update(b"||");
+    h.update(second.as_bytes());
+    let digest = h.finalize();
+    let hex = format!("{:02X}{:02X}{:02X}", digest[0], digest[1], digest[2]);
+    format!("{}-{}", &hex[0..3], &hex[3..6])
+}

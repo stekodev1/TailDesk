@@ -155,15 +155,76 @@ impl Default for UiConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerMode {
+    #[default]
+    Auto,
+    DirectOnly,
+    ServerOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub mode: ServerMode,
+    pub host: String,
+    pub pubkey: String,
+    pub port: u16,
+    pub insecure_dev: bool,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            mode: ServerMode::Auto,
+            host: option_env!("TAILDESK_SERVER_HOST")
+                .unwrap_or("")
+                .to_string(),
+            pubkey: option_env!("TAILDESK_SERVER_PUBKEY")
+                .unwrap_or("")
+                .to_string(),
+            port: 443,
+            insecure_dev: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardMode {
+    #[default]
+    Translated,
+    Physical,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyboardConfig {
+    pub mode: KeyboardMode,
+    pub map_cmd_ctrl: bool,
+}
+
+impl Default for KeyboardConfig {
+    fn default() -> Self {
+        Self {
+            mode: KeyboardMode::Translated,
+            map_cmd_ctrl: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub device_name: String,
     pub log_level: String,
+    pub server: ServerConfig,
     pub network: NetworkConfig,
     pub security: SecurityConfig,
     pub video: VideoConfig,
     pub audio: AudioConfig,
+    pub keyboard: KeyboardConfig,
     pub ui: UiConfig,
 }
 
@@ -175,10 +236,12 @@ impl Default for AppConfig {
         Self {
             device_name: hostname,
             log_level: "info".to_string(),
+            server: ServerConfig::default(),
             network: NetworkConfig::default(),
             security: SecurityConfig::default(),
             video: VideoConfig::default(),
             audio: AudioConfig::default(),
+            keyboard: KeyboardConfig::default(),
             ui: UiConfig::default(),
         }
     }

@@ -12,6 +12,7 @@ import {
   fetchLocalDevice,
   saveConfig,
   setUnattendedPassword,
+  testSignalServer,
 } from "@/lib/tauri";
 import { SettingsSection, ThemeMode, useAppStore } from "@/stores/useAppStore";
 
@@ -61,6 +62,8 @@ export function SettingsView() {
   const [captureShortcuts, setCaptureShortcuts] = useState(true);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [copiedFp, setCopiedFp] = useState(false);
+  const [srvTestMsg, setSrvTestMsg] = useState<string | null>(null);
+  const [srvTesting, setSrvTesting] = useState(false);
 
   // Unattended password form
   const [pw, setPw] = useState("");
@@ -505,46 +508,181 @@ export function SettingsView() {
           )}
 
           {settingsSection === "network" && (
-            <div className="space-y-4 rounded-lg border border-border-subtle bg-bg-surface p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-4">
+              {/* Self-hosted Signaling Server (Section 7.3-J & Section 17) */}
+              <div className="space-y-4 rounded-lg border border-border-subtle bg-bg-surface p-5">
                 <div>
-                  <div className="text-[14px] font-medium text-text-primary">Alcance de escucha</div>
+                  <div className="text-[15px] font-semibold text-text-primary">
+                    Servidor propio (ID global + TURN)
+                  </div>
                   <div className="text-[13px] text-text-secondary">
-                    Las IPs públicas de Internet se bloquean siempre automáticamente
+                    Conecta por ID de 9 dígitos desde cualquier red o déjalo vacío para modo directo LAN/Tailscale
                   </div>
                 </div>
-                <select
-                  value={config.network.listen_scope}
-                  onChange={(e) =>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium text-text-secondary">Modo de conexión</label>
+                    <select
+                      value={config.server?.mode ?? "auto"}
+                      onChange={(e) =>
+                        void persist({
+                          ...config,
+                          server: {
+                            ...(config.server ?? { mode: "auto", host: "", pubkey: "", port: 443, insecure_dev: false }),
+                            mode: e.target.value as AppConfig["server"]["mode"],
+                          },
+                        })
+                      }
+                      className="h-9 w-full rounded-md border border-border-strong bg-bg-sunken px-3 text-[13px] text-text-primary"
+                    >
+                      <option value="auto">Automático (Directo + Servidor)</option>
+                      <option value="direct_only">Solo modo directo (LAN / Tailscale)</option>
+                      <option value="server_only">Solo servidor (ID + Relay)</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium text-text-secondary">Puerto</label>
+                    <input
+                      type="number"
+                      value={config.server?.port ?? 443}
+                      onChange={(e) =>
+                        void persist({
+                          ...config,
+                          server: {
+                            ...(config.server ?? { mode: "auto", host: "", pubkey: "", port: 443, insecure_dev: false }),
+                            port: Number(e.target.value) || 443,
+                          },
+                        })
+                      }
+                      className="h-9 w-full rounded-md border border-border-strong bg-bg-sunken px-3 font-mono text-[13px] text-text-primary"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium text-text-secondary">Host / Dominio del servidor</label>
+                    <input
+                      value={config.server?.host ?? ""}
+                      onChange={(e) =>
+                        void persist({
+                          ...config,
+                          server: {
+                            ...(config.server ?? { mode: "auto", host: "", pubkey: "", port: 443, insecure_dev: false }),
+                            host: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="taildesk.tudominio.es (vacío = solo directo)"
+                      className="h-9 w-full rounded-md border border-border-strong bg-bg-sunken px-3 font-mono text-[13px] text-text-primary"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium text-text-secondary">Clave pública del servidor (Ed25519)</label>
+                    <input
+                      value={config.server?.pubkey ?? ""}
+                      onChange={(e) =>
+                        void persist({
+                          ...config,
+                          server: {
+                            ...(config.server ?? { mode: "auto", host: "", pubkey: "", port: 443, insecure_dev: false }),
+                            pubkey: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="Base64 Ed25519 pubkey"
+                      className="h-9 w-full rounded-md border border-border-strong bg-bg-sunken px-3 font-mono text-[13px] text-text-primary"
+                    />
+                  </div>
+                </div>
+
+                <Toggle
+                  checked={config.server?.insecure_dev ?? false}
+                  onChange={(v) =>
                     void persist({
                       ...config,
-                      network: {
-                        ...config.network,
-                        listen_scope: e.target.value as AppConfig["network"]["listen_scope"],
+                      server: {
+                        ...(config.server ?? { mode: "auto", host: "", pubkey: "", port: 443, insecure_dev: false }),
+                        insecure_dev: v,
                       },
                     })
                   }
-                  className="h-9 rounded-md border border-border-strong bg-bg-sunken px-3 text-[13px] text-text-primary"
-                >
-                  <option value="both">Tailscale y LAN privada</option>
-                  <option value="tailscale_only">Solo Tailscale (100.64.0.0/10)</option>
-                  <option value="lan_only">Solo red local (LAN)</option>
-                </select>
-              </div>
-
-              <div className="border-t border-border-subtle pt-4">
-                <Toggle
-                  checked={config.network.prefer_lan}
-                  onChange={(v) =>
-                    void persist({ ...config, network: { ...config.network, prefer_lan: v } })
-                  }
-                  label="Preferir LAN directa sobre Tailscale"
-                  description="Happy eyeballs paralelo cuando ambos equipos están en la misma red local"
+                  label="Modo desarrollo local (sin TLS)"
+                  description="Solo para probar con deploy/docker-compose.dev.yml en localhost o LAN"
                 />
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={srvTesting}
+                    onClick={async () => {
+                      setSrvTesting(true);
+                      setSrvTestMsg(null);
+                      try {
+                        const res = await testSignalServer(
+                          config.server?.host ?? "",
+                          config.server?.port ?? 443,
+                          config.server?.insecure_dev ?? false
+                        );
+                        setSrvTestMsg(res);
+                      } catch (e) {
+                        setSrvTestMsg(String(e));
+                      } finally {
+                        setSrvTesting(false);
+                      }
+                    }}
+                  >
+                    {srvTesting ? "Probando…" : "Probar conexión"}
+                  </Button>
+                  {srvTestMsg && (
+                    <span className="font-mono text-[12px] text-brand">{srvTestMsg}</span>
+                  )}
+                </div>
               </div>
 
-              <div className="border-t border-border-subtle pt-4 font-mono text-[13px] text-text-secondary">
-                Puerto QUIC/UDP activo: <span className="text-brand">{config.network.port}</span> · TLS 1.3 obligatorio
+              <div className="space-y-4 rounded-lg border border-border-subtle bg-bg-surface p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[14px] font-medium text-text-primary">Alcance de escucha directo</div>
+                    <div className="text-[13px] text-text-secondary">
+                      Las IPs públicas de Internet se bloquean siempre automáticamente
+                    </div>
+                  </div>
+                  <select
+                    value={config.network.listen_scope}
+                    onChange={(e) =>
+                      void persist({
+                        ...config,
+                        network: {
+                          ...config.network,
+                          listen_scope: e.target.value as AppConfig["network"]["listen_scope"],
+                        },
+                      })
+                    }
+                    className="h-9 rounded-md border border-border-strong bg-bg-sunken px-3 text-[13px] text-text-primary"
+                  >
+                    <option value="both">Tailscale y LAN privada</option>
+                    <option value="tailscale_only">Solo Tailscale (100.64.0.0/10)</option>
+                    <option value="lan_only">Solo red local (LAN)</option>
+                  </select>
+                </div>
+
+                <div className="border-t border-border-subtle pt-4">
+                  <Toggle
+                    checked={config.network.prefer_lan}
+                    onChange={(v) =>
+                      void persist({ ...config, network: { ...config.network, prefer_lan: v } })
+                    }
+                    label="Preferir LAN directa sobre Tailscale"
+                    description="Happy eyeballs paralelo cuando ambos equipos están en la misma red local"
+                  />
+                </div>
+
+                <div className="border-t border-border-subtle pt-4 font-mono text-[13px] text-text-secondary">
+                  Puerto QUIC/UDP activo: <span className="text-brand">{config.network.port}</span> · TLS 1.3 obligatorio
+                </div>
               </div>
             </div>
           )}
@@ -564,16 +702,60 @@ export function SettingsView() {
 
           {settingsSection === "input" && (
             <div className="space-y-4 rounded-lg border border-border-subtle bg-bg-surface p-5">
-              <Toggle
-                checked={captureShortcuts}
-                onChange={setCaptureShortcuts}
-                label="Capturar atajos del sistema"
-                description={
-                  IS_MACOS
-                    ? "Envía ⌘ Cmd, ⌘+Tab y atajos de macOS al equipo remoto mientras la sesión tiene el foco"
-                    : "Envía Win, Alt+Tab y Ctrl+Esc al equipo remoto mientras la sesión tiene el foco"
-                }
-              />
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[14px] font-medium text-text-primary">Modo de teclado</div>
+                  <div className="text-[13px] text-text-secondary">
+                    Traducido envía Unicode exacto (ñ, @, á); Físico envía scancodes directos
+                  </div>
+                </div>
+                <select
+                  value={config.keyboard?.mode ?? "translated"}
+                  onChange={(e) =>
+                    void persist({
+                      ...config,
+                      keyboard: {
+                        ...(config.keyboard ?? { mode: "translated", map_cmd_ctrl: true }),
+                        mode: e.target.value as "translated" | "physical",
+                      },
+                    })
+                  }
+                  className="h-9 rounded-md border border-border-strong bg-bg-sunken px-3 text-[13px] text-text-primary"
+                >
+                  <option value="translated">Traducido (recomendado ES/Intl)</option>
+                  <option value="physical">Físico (scancodes)</option>
+                </select>
+              </div>
+
+              <div className="border-t border-border-subtle pt-4">
+                <Toggle
+                  checked={config.keyboard?.map_cmd_ctrl ?? true}
+                  onChange={(v) =>
+                    void persist({
+                      ...config,
+                      keyboard: {
+                        ...(config.keyboard ?? { mode: "translated", map_cmd_ctrl: true }),
+                        map_cmd_ctrl: v,
+                      },
+                    })
+                  }
+                  label="Mapear Cmd ↔ Ctrl entre macOS y Windows"
+                  description="Traduce atajos comunes (copiar, pegar, deshacer) automáticamente"
+                />
+              </div>
+
+              <div className="border-t border-border-subtle pt-4">
+                <Toggle
+                  checked={captureShortcuts}
+                  onChange={setCaptureShortcuts}
+                  label="Capturar atajos del sistema"
+                  description={
+                    IS_MACOS
+                      ? "Envía ⌘ Cmd, ⌘+Tab y atajos de macOS al equipo remoto mientras la sesión tiene el foco"
+                      : "Envía Win, Alt+Tab y Ctrl+Esc al equipo remoto mientras la sesión tiene el foco"
+                  }
+                />
+              </div>
             </div>
           )}
 

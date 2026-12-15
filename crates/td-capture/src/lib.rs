@@ -14,6 +14,7 @@ pub mod win_gdi;
 
 use std::time::Duration;
 use thiserror::Error;
+#[cfg(any(windows, target_os = "macos"))]
 use tracing::{info, warn};
 
 pub use cursor::{hash_cursor_shape, CursorPosition, CursorShapeCache, CursorShapeData};

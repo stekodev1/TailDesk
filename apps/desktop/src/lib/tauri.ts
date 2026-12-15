@@ -167,6 +167,13 @@ export async function persistRecentPeer(peer: PeerDevice): Promise<void> {
 
 export interface AppConfig {
   device_name: string;
+  server: {
+    mode: "auto" | "direct_only" | "server_only";
+    host: string;
+    pubkey: string;
+    port: number;
+    insecure_dev: boolean;
+  };
   network: {
     port: number;
     listen_scope: "both" | "tailscale_only" | "lan_only";
@@ -194,6 +201,10 @@ export interface AppConfig {
     enabled_by_default: boolean;
     output_device: string | null;
   };
+  keyboard: {
+    mode: "translated" | "physical";
+    map_cmd_ctrl: boolean;
+  };
   ui: {
     language: string;
     theme: "dark" | "light" | "system";
@@ -213,6 +224,7 @@ export interface DirEntryInfo {
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
   device_name: "TailDesk-Workstation",
+  server: { mode: "auto", host: "", pubkey: "", port: 443, insecure_dev: false },
   network: { port: 47800, listen_scope: "both", prefer_lan: true },
   security: {
     incoming_policy: "accepting",
@@ -233,6 +245,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     show_remote_cursor: true,
   },
   audio: { enabled_by_default: false, output_device: null },
+  keyboard: { mode: "translated", map_cmd_ctrl: true },
   ui: {
     language: "es",
     theme: "dark",
@@ -242,6 +255,16 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     onboarding_completed: false,
   },
 };
+
+export async function testSignalServer(
+  host: string,
+  port: number,
+  insecureDev: boolean
+): Promise<string> {
+  if (!isTauriRuntime()) return `Conexión OK (demo://${host}:${port}) en 12 ms`;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("test_signal_server", { host, port, insecureDev });
+}
 
 export async function fetchConfig(): Promise<AppConfig> {
   if (!isTauriRuntime()) return DEFAULT_APP_CONFIG;

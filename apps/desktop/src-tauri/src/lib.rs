@@ -2233,6 +2233,26 @@ fn record_recent_peer(
 }
 
 #[tauri::command]
+async fn test_signal_server(host: String, port: u16, insecure_dev: bool) -> Result<String, String> {
+    let trimmed = host.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Introduce primero el dominio o IP del servidor.".into());
+    }
+    let addr = format!("{trimmed}:{port}");
+    let t0 = Instant::now();
+    tokio::time::timeout(
+        Duration::from_secs(4),
+        tokio::net::TcpStream::connect(&addr),
+    )
+    .await
+    .map_err(|_| format!("Tiempo de espera agotado conectando a {addr}"))?
+    .map_err(|e| format!("No se pudo conectar a {addr}: {e}"))?;
+    let ms = t0.elapsed().as_millis();
+    let proto = if insecure_dev { "ws" } else { "wss" };
+    Ok(format!("Conexión OK ({proto}://{addr}) en {ms} ms"))
+}
+
+#[tauri::command]
 fn get_config(state: State<'_, AppState>) -> AppConfig {
     state.config.lock().expect("config lock").clone()
 }
@@ -2349,6 +2369,7 @@ pub fn run() {
             remove_recent_peer,
             get_config,
             save_config,
+            test_signal_server,
             list_address_book,
             upsert_address_book_entry,
             delete_address_book_entry,

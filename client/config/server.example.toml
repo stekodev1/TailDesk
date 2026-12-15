@@ -1,0 +1,9 @@
+# Plantilla de configuración del servidor para TailDesk
+# Copia la sección [server] en tu config.toml (%APPDATA%\TailDesk\config.toml o ~/Library/Application Support/TailDesk/config.toml)
+
+[server]
+mode = "auto"            # auto | direct_only | server_only
+host = ""                # p. ej. "taildesk.example.com" (vacío = solo modo directo)
+pubkey = ""              # clave pública Ed25519 del servidor en base64
+port = 443
+insecure_dev = false     # true SOLO para servidor local de desarrollo con Docker

@@ -37,11 +37,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
-          cache-dependency-path: signal/go.sum
+          cache: false
       - name: Check signal/ if present
         run: |
           if [ -f signal/go.mod ]; then
             cd signal
+            go mod tidy
             go vet ./...
             go test -race -v ./...
           fi

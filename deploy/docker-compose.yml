@@ -1,0 +1,40 @@
+services:
+  signal:
+    build:
+      context: ../signal
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SIGNAL_ADDR: ":8080"
+      DATA_PATH: "/data/devices.json"
+      TURN_SECRET: "${TURN_SECRET}"
+      TURN_URLS: "stun:${DOMAIN}:3478,turn:${DOMAIN}:3478,turns:${DOMAIN}:5349"
+      METRICS_TOKEN: "${METRICS_TOKEN}"
+    volumes:
+      - ./data/signal:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      - signal
+    environment:
+      DOMAIN: "${DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy-data:/data
+      - ./data/caddy-config:/config
+
+  coturn:
+    image: coturn/coturn:4.6.2
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./data/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./data/caddy-data:/certs:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]

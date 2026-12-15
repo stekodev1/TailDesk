@@ -1,0 +1,5 @@
+:80 {
+    reverse_proxy /ws signal:8080
+    reverse_proxy /health signal:8080
+    reverse_proxy /metrics signal:8080
+}

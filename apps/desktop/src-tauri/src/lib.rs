@@ -139,6 +139,13 @@ pub struct RecentPeerRecord {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct AudioEventPayload {
+    sample_rate: u32,
+    channels: u32,
+    pcm_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct NalPayload {
     width: u32,
     height: u32,
@@ -547,7 +554,8 @@ fn read_dir_entries(path: Option<String>) -> Result<(String, Vec<DirEntryInfo>),
     Ok((canonical, out))
 }
 
-/// Fast downscale of BGRA/RGBA frame to max `max_w` width with even dimensions for H.264.
+/// Sharp 2x2 bilinear integer downscale of BGRA frame to max `max_w` with even dimensions for H.264.
+/// Eliminates jagged/blurry text when scaling Mac Retina (3024x1964) or 1440p/4K Windows to 1080p.
 fn downscale_if_needed(frame: CapturedFrame, max_w: u32) -> CapturedFrame {
     let w = frame.width;
     let h = frame.height;
@@ -566,16 +574,45 @@ fn downscale_if_needed(frame: CapturedFrame, max_w: u32) -> CapturedFrame {
     let FrameData::Cpu { pixels, stride } = &frame.data;
     let mut out = vec![0u8; (target_w * target_h * 4) as usize];
     let stride_usize = *stride as usize;
+    let max_sx = (w - 1) as usize;
+    let max_sy = (h - 1) as usize;
+
     for oy in 0..target_h {
-        let sy = ((oy as u64 * h as u64) / target_h as u64) as usize;
-        let src_row = sy * stride_usize;
+        let fy = ((oy as u64 * (h as u64) * 256) / target_h as u64) as usize;
+        let y0 = (fy >> 8).min(max_sy);
+        let y1 = (y0 + 1).min(max_sy);
+        let wy = fy & 0xff;
+        let iwy = 256 - wy;
+        let row0 = y0 * stride_usize;
+        let row1 = y1 * stride_usize;
         let dst_row = (oy * target_w * 4) as usize;
+
         for ox in 0..target_w {
-            let sx = ((ox as u64 * w as u64) / target_w as u64) as usize;
-            let sp = src_row + sx * 4;
+            let fx = ((ox as u64 * (w as u64) * 256) / target_w as u64) as usize;
+            let x0 = (fx >> 8).min(max_sx);
+            let x1 = (x0 + 1).min(max_sx);
+            let wx = fx & 0xff;
+            let iwx = 256 - wx;
+
+            let p00 = row0 + x0 * 4;
+            let p10 = row0 + x1 * 4;
+            let p01 = row1 + x0 * 4;
+            let p11 = row1 + x1 * 4;
             let dp = dst_row + (ox as usize) * 4;
-            if sp + 4 <= pixels.len() && dp + 4 <= out.len() {
-                out[dp..dp + 4].copy_from_slice(&pixels[sp..sp + 4]);
+
+            if p11 + 4 <= pixels.len() && dp + 4 <= out.len() {
+                let w00 = iwx * iwy;
+                let w10 = wx * iwy;
+                let w01 = iwx * wy;
+                let w11 = wx * wy;
+                for c in 0..3 {
+                    let v = pixels[p00 + c] as usize * w00
+                        + pixels[p10 + c] as usize * w10
+                        + pixels[p01 + c] as usize * w01
+                        + pixels[p11 + c] as usize * w11;
+                    out[dp + c] = (v >> 16) as u8;
+                }
+                out[dp + 3] = 255;
             }
         }
     }
@@ -949,6 +986,10 @@ fn spawn_embedded_host(
                         primary: m.primary,
                     })
                     .collect();
+                let monitor_bounds_map: Vec<(u32, i32, i32, i32, i32)> = host_monitors
+                    .iter()
+                    .map(|m| (m.id, m.x, m.y, m.width as i32, m.height as i32))
+                    .collect();
                 let _ = send_proto(
                     &mut ctrl_send,
                     &Envelope {
@@ -963,13 +1004,14 @@ fn spawn_embedded_host(
                 if share_snap.active {
                     initial_ctrl.monitor_id = share_snap.monitor_id;
                     initial_ctrl.max_width = 1920;
-                    initial_ctrl.bitrate_kbps = 12_000;
+                    initial_ctrl.bitrate_kbps = 14_000;
                     initial_ctrl.target_fps = 60;
                 }
                 let stream_ctrl = Arc::new(Mutex::new(initial_ctrl));
 
-                // 2. Input injection loop (Windows SendInput + macOS CGEvent)
+                // 2. Input injection loop (Windows SendInput multi-monitor + macOS CGEvent)
                 let input_conn = conn.clone();
+                let input_ctrl = Arc::clone(&stream_ctrl);
                 let block_input = share_snap.active && share_snap.view_only;
                 tokio::spawn(async move {
                     if let Ok(mut recv) = input_conn.accept_uni().await {
@@ -977,10 +1019,30 @@ fn spawn_embedded_host(
                         let mut injector = td_input::win_inject::WindowsInputInjector::new();
                         #[cfg(target_os = "macos")]
                         let mut injector = td_input::mac_inject::MacOsInputInjector::new();
+                        #[cfg(windows)]
+                        let mut last_mon_id = u32::MAX;
 
                         while let Ok(ev) = recv_proto::<InputEvent>(&mut recv).await {
                             if block_input {
                                 continue;
+                            }
+                            #[cfg(windows)]
+                            {
+                                let cur_mon = input_ctrl.lock().expect("ctrl lock").monitor_id;
+                                if cur_mon != last_mon_id {
+                                    if let Some(&(_, mx, my, mw, mh)) = monitor_bounds_map
+                                        .iter()
+                                        .find(|(id, ..)| *id == cur_mon)
+                                        .or_else(|| monitor_bounds_map.first())
+                                    {
+                                        injector.set_monitor_bounds(mx, my, mw, mh);
+                                    }
+                                    last_mon_id = cur_mon;
+                                }
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = (&input_ctrl, &monitor_bounds_map);
                             }
                             #[cfg(any(windows, target_os = "macos"))]
                             {
@@ -1070,17 +1132,17 @@ fn spawn_embedded_host(
                                 match q.quality {
                                     1 => {
                                         s.max_width = 1280;
-                                        s.bitrate_kbps = 3_500;
+                                        s.bitrate_kbps = 5_000;
                                         s.target_fps = 60;
                                     }
                                     3 => {
                                         s.max_width = 1920;
-                                        s.bitrate_kbps = 12_000;
+                                        s.bitrate_kbps = 18_000;
                                         s.target_fps = 60;
                                     }
                                     _ => {
-                                        s.max_width = 1600;
-                                        s.bitrate_kbps = 7_000;
+                                        s.max_width = 1920;
+                                        s.bitrate_kbps = 12_000;
                                         s.target_fps = 60;
                                     }
                                 }
@@ -1215,15 +1277,51 @@ fn spawn_embedded_host(
                     }
                 });
 
-                // 5. Dedicated OS thread for 60 FPS screen capture + H.264 encode -> QUIC uni stream
+                // 5. Dedicated OS threads for 60 FPS screen capture + real WASAPI system audio -> QUIC uni stream
                 let video_conn = conn.clone();
                 let Ok(mut video_send) = video_conn.open_uni().await else {
                     return;
                 };
                 let (frame_tx, mut frame_rx) =
-                    tokio::sync::mpsc::channel::<(bool, u16, u16, Vec<u8>)>(3);
+                    tokio::sync::mpsc::channel::<(u8, u16, u16, Vec<u8>)>(16);
                 let stop_conn = conn.clone();
                 let vid_ctrl = Arc::clone(&stream_ctrl);
+                let vid_tx = frame_tx.clone();
+
+                // 5b. Real Windows WASAPI Loopback system audio capture (streams stereo PCM when enabled)
+                #[cfg(windows)]
+                {
+                    let audio_enabled = share_snap.share_audio || cfg_snap.audio.enabled_by_default;
+                    if audio_enabled {
+                        let audio_stop = Arc::new(AtomicBool::new(false));
+                        let audio_stop_watch = Arc::clone(&audio_stop);
+                        let audio_conn_watch = conn.clone();
+                        tokio::spawn(async move {
+                            while audio_conn_watch.close_reason().is_none() {
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                            }
+                            audio_stop_watch.store(true, Ordering::Relaxed);
+                        });
+                        let audio_tx = frame_tx.clone();
+                        std::thread::spawn(move || {
+                            if let Err(e) = td_audio::win_loopback::run_wasapi_loopback(
+                                audio_stop,
+                                move |chunk| {
+                                    let sr_div = (chunk.sample_rate / 100) as u16;
+                                    let _ = audio_tx.try_send((
+                                        0xA1u8,
+                                        sr_div,
+                                        chunk.channels,
+                                        chunk.pcm_i16_le,
+                                    ));
+                                },
+                            ) {
+                                tracing::warn!(error = %e, "WASAPI loopback audio unavailable");
+                            }
+                        });
+                    }
+                }
+                drop(frame_tx);
 
                 std::thread::spawn(move || {
                     let mut cap = match td_capture::create_default_capturer() {
@@ -1300,8 +1398,8 @@ fn spawn_embedded_host(
                             if let Ok(chunks) = encoder.encode(&scaled, force_idr) {
                                 for chunk in chunks {
                                     if !chunk.data.is_empty() {
-                                        let _ = frame_tx.try_send((
-                                            chunk.is_keyframe || force_idr,
+                                        let _ = vid_tx.try_send((
+                                            u8::from(chunk.is_keyframe || force_idr),
                                             w as u16,
                                             h as u16,
                                             chunk.data,
@@ -1319,19 +1417,19 @@ fn spawn_embedded_host(
                     }
                 });
 
-                // Async writer draining H.264 NAL units onto the reliable QUIC uni stream
-                // Header: [flags: u8][w: u16 BE][h: u16 BE][len: u32 BE] (9 bytes)
+                // Async writer draining H.264 NAL units + WASAPI audio chunks onto the reliable QUIC uni stream
+                // Header: [flags: u8][w_or_sr100: u16 BE][h_or_ch: u16 BE][len: u32 BE] (9 bytes)
                 tokio::spawn(async move {
-                    while let Some((is_key, w, h, nal)) = frame_rx.recv().await {
+                    while let Some((flags, w, h, payload)) = frame_rx.recv().await {
                         let mut hdr = [0u8; 9];
-                        hdr[0] = u8::from(is_key);
+                        hdr[0] = flags;
                         hdr[1..3].copy_from_slice(&w.to_be_bytes());
                         hdr[3..5].copy_from_slice(&h.to_be_bytes());
-                        hdr[5..9].copy_from_slice(&(nal.len() as u32).to_be_bytes());
+                        hdr[5..9].copy_from_slice(&(payload.len() as u32).to_be_bytes());
                         if video_send.write_all(&hdr).await.is_err() {
                             break;
                         }
-                        if video_send.write_all(&nal).await.is_err() {
+                        if video_send.write_all(&payload).await.is_err() {
                             break;
                         }
                     }
@@ -1810,6 +1908,19 @@ async fn connect_session(
             let mut buf = vec![0u8; frame_len];
             if video_recv.read_exact(&mut buf).await.is_err() {
                 break;
+            }
+
+            if hdr[0] == 0xA1 {
+                let pcm_b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                let _ = app_clone.emit(
+                    "session-audio",
+                    AudioEventPayload {
+                        sample_rate: width * 100,
+                        channels: height.max(1),
+                        pcm_b64,
+                    },
+                );
+                continue;
             }
 
             frames += 1;

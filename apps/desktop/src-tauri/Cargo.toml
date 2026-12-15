@@ -1,6 +1,6 @@
 [package]
 name = "taildesk-desktop"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
@@ -20,6 +20,7 @@ quinn = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["macos-private-api"] }
+td-audio = { path = "../../../crates/td-audio" }
 td-capture = { path = "../../../crates/td-capture" }
 td-client = { path = "../../../crates/td-client" }
 td-codec = { path = "../../../crates/td-codec" }

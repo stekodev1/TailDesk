@@ -26,11 +26,11 @@
   <br />
 
   <p>
-    <a href="https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.2_x64-setup.exe">
+    <a href="https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.3_x64-setup.exe">
       <img src="https://img.shields.io/badge/⬇%20Download%20for%20Windows%2011%20(x64)-0078D6?style=for-the-badge&logo=windows11&logoColor=white" height="38" alt="Download for Windows" />
     </a>
     &nbsp;&nbsp;
-    <a href="https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.2_aarch64.dmg">
+    <a href="https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.3_aarch64.dmg">
       <img src="https://img.shields.io/badge/⬇%20Download%20for%20macOS%20(Apple%20Silicon)-111827?style=for-the-badge&logo=apple&logoColor=white" height="38" alt="Download for macOS" />
     </a>
   </p>
@@ -91,8 +91,8 @@ Put a **Mac and a Windows PC** side by side and use them as a single machine —
 
 | Platform | Direct Download | Notes |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [**TailDesk_1.0.2_x64-setup.exe**](https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.2_x64-setup.exe) · [MSI Installer](https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.2_x64.msi) | Open TailDesk and click **Permitir UDP 47800** once to configure Windows Firewall automatically. |
-| **macOS Apple Silicon (M1–M4)** | [**TailDesk_1.0.2_aarch64.dmg**](https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.2_aarch64.dmg) | Drag to **Applications**, then follow the 10-second unsigned setup below. |
+| **Windows 10 / 11 (x64)** | [**TailDesk_1.0.3_x64-setup.exe**](https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.3_x64-setup.exe) · [MSI Installer](https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.3_x64.msi) | Open TailDesk and click **Permitir UDP 47800** once to configure Windows Firewall automatically. |
+| **macOS Apple Silicon (M1–M4)** | [**TailDesk_1.0.3_aarch64.dmg**](https://github.com/stekodev1/TailDesk/releases/latest/download/TailDesk_1.0.3_aarch64.dmg) | Drag to **Applications**, then follow the 10-second unsigned setup below. |
 
 <details>
 <summary><b> macOS First-Launch Setup (Unsigned Open-Source Build)</b></summary>

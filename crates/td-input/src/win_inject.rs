@@ -12,7 +12,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE,
     MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
+    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 use crate::keymap::by_usb_hid;
@@ -20,6 +23,7 @@ use crate::{InputError, InputInjector, InputResult, PressedStateTracker};
 
 pub struct WindowsInputInjector {
     tracker: PressedStateTracker,
+    monitor_bounds: Option<(i32, i32, i32, i32)>,
 }
 
 impl Default for WindowsInputInjector {
@@ -32,6 +36,15 @@ impl WindowsInputInjector {
     pub fn new() -> Self {
         Self {
             tracker: PressedStateTracker::new(),
+            monitor_bounds: None,
+        }
+    }
+
+    /// Set the active remote monitor bounds (x, y, width, height) in virtual desktop pixels
+    /// so normalized `(0..1, 0..1)` mouse coordinates map pixel-perfectly to Monitor 1, 2, or 3.
+    pub fn set_monitor_bounds(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if width > 0 && height > 0 {
+            self.monitor_bounds = Some((x, y, width, height));
         }
     }
 
@@ -83,16 +96,41 @@ impl WindowsInputInjector {
     }
 
     fn inject_mouse_abs(&self, m: &MouseMoveAbs) -> InputResult<()> {
-        let nx = (m.x.clamp(0.0, 1.0) * 65535.0).round() as i32;
-        let ny = (m.y.clamp(0.0, 1.0) * 65535.0).round() as i32;
+        let u = f64::from(m.x.clamp(0.0, 1.0));
+        let v = f64::from(m.y.clamp(0.0, 1.0));
+        let (dx, dy, flags) = if let Some((mx, my, mw, mh)) = self.monitor_bounds {
+            let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+            let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+            let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
+            let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
+            let px = mx as f64 + u * (mw - 1).max(1) as f64;
+            let py = my as f64 + v * (mh - 1).max(1) as f64;
+            let nx = (((px - vx as f64) * 65535.0) / (vw - 1).max(1) as f64)
+                .round()
+                .clamp(0.0, 65535.0) as i32;
+            let ny = (((py - vy as f64) * 65535.0) / (vh - 1).max(1) as f64)
+                .round()
+                .clamp(0.0, 65535.0) as i32;
+            (
+                nx,
+                ny,
+                MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            )
+        } else {
+            (
+                (u * 65535.0).round() as i32,
+                (v * 65535.0).round() as i32,
+                MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+            )
+        };
         let input = INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
-                    dx: nx,
-                    dy: ny,
+                    dx,
+                    dy,
                     mouseData: 0,
-                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                    dwFlags: flags,
                     time: 0,
                     dwExtraInfo: 0,
                 },

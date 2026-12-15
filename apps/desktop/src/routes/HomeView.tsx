@@ -23,7 +23,6 @@ import {
   Sparkles,
   Square,
   Star,
-  Terminal as TerminalIcon,
   Trash2,
   X,
 } from "lucide-react";
@@ -35,13 +34,7 @@ import { Button } from "@/components/ui/Button";
 import { DeviceCard, DeviceRow } from "@/components/ui/DeviceCard";
 import { LogoMark, Wordmark } from "@/components/ui/Logo";
 import { IS_MACOS } from "@/lib/platform";
-import {
-  ClipboardHubPage,
-  CursorKvmPage,
-  FilesHubPage,
-  RemoteTerminalPage,
-  ScreenHubPage,
-} from "@/routes/DeskPages";
+import { ScreenHubPage } from "@/routes/DeskPages";
 import {
   DeviceModules,
   fetchLocalDevice,
@@ -168,10 +161,8 @@ export function HomeView() {
   const [dismissPerms, setDismissPerms] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; peer: PeerDevice } | null>(null);
 
-  // Aurora Desk: active feature page + 6-digit pairing & modular paired devices
-  const [deskPage, setDeskPage] = useState<
-    "overview" | "cursor" | "screen" | "clipboard" | "files" | "terminal"
-  >("overview");
+  // Ultra-clean 2-tab navigation: Inicio (connect) + Compartir pantalla (1080p 60 FPS)
+  const [deskPage, setDeskPage] = useState<"overview" | "screen">("overview");
   const [pairingCode, setPairingCode] = useState("••• •••");
   const [copiedCode, setCopiedCode] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
@@ -301,16 +292,12 @@ export function HomeView() {
       {/* Aurora Feature Sidebar 268px */}
       <aside className="flex w-[268px] shrink-0 flex-col justify-between overflow-y-auto border-r border-border-subtle bg-bg-surface/90 p-3.5 backdrop-blur-xl max-[1100px]:w-[228px]">
         <div className="space-y-4">
-          {/* Primary Aurora Feature Navigation Rail */}
+          {/* Clean 2-Tab Navigation: Inicio + Compartir pantalla */}
           <nav className="space-y-1">
             {(
               [
-                { id: "overview", label: "Resumen", icon: Sparkles },
-                { id: "cursor", label: "Cursor y teclado", icon: MousePointer2 },
-                { id: "screen", label: "Pantalla 60 FPS", icon: Monitor },
-                { id: "clipboard", label: "Portapapeles", icon: Clipboard },
-                { id: "files", label: "Archivos", icon: Folder },
-                { id: "terminal", label: "Terminal", icon: TerminalIcon },
+                { id: "overview", label: "Inicio", icon: Sparkles },
+                { id: "screen", label: "Compartir pantalla", icon: Monitor },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -410,14 +397,6 @@ export function HomeView() {
       {/* Main Content — Aurora Desk Overview & Feature Pages */}
       <main className="flex-1 overflow-y-auto bg-bg-base bg-[radial-gradient(ellipse_at_top_left,rgba(45,212,191,0.10),transparent_52%),radial-gradient(ellipse_at_bottom_right,rgba(124,92,255,0.10),transparent_52%)] p-6">
         <div className="mx-auto max-w-5xl space-y-6">
-          {deskPage === "cursor" && (
-            <CursorKvmPage
-              peers={peers}
-              paired={pairedDevices}
-              localName={localDevice.device_name}
-              onStartControl={(p) => startSession(p, false)}
-            />
-          )}
           {deskPage === "screen" && (
             <ScreenHubPage
               peers={peers}
@@ -426,15 +405,6 @@ export function HomeView() {
               onViewOnly={(p) => startSession(p, true)}
             />
           )}
-          {deskPage === "clipboard" && <ClipboardHubPage />}
-          {deskPage === "files" && (
-            <FilesHubPage
-              peers={peers}
-              paired={pairedDevices}
-              onOpenFiles={(p) => startSession(p, false, true)}
-            />
-          )}
-          {deskPage === "terminal" && <RemoteTerminalPage />}
 
           {deskPage === "overview" && (
             <>

@@ -104,6 +104,36 @@ function base64ToUint8Array(b64: string): Uint8Array {
   return out;
 }
 
+function getRenderedVideoRect(
+  canvas: HTMLCanvasElement,
+  scaleMode: "fit" | "actual" | "stretch"
+) {
+  const rect = canvas.getBoundingClientRect();
+  if (scaleMode !== "fit" || canvas.width <= 0 || canvas.height <= 0 || rect.width <= 0 || rect.height <= 0) {
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  }
+  const canvasRatio = canvas.width / canvas.height;
+  const boxRatio = rect.width / rect.height;
+  if (canvasRatio > boxRatio) {
+    const renderW = rect.width;
+    const renderH = rect.width / canvasRatio;
+    return {
+      left: rect.left,
+      top: rect.top + (rect.height - renderH) / 2,
+      width: renderW,
+      height: renderH,
+    };
+  }
+  const renderH = rect.height;
+  const renderW = rect.height * canvasRatio;
+  return {
+    left: rect.left + (rect.width - renderW) / 2,
+    top: rect.top,
+    width: renderW,
+    height: renderH,
+  };
+}
+
 function parentPathOf(p: string): string {
   if (!p) return "";
   const sep = p.includes("\\") ? "\\" : "/";
@@ -153,12 +183,16 @@ export function SessionView() {
   const wbPointsRef = useRef<[number, number][]>([]);
   const wbStrokesRef = useRef<DrawCommand[]>([]);
 
-  // Hardware WebCodecs GPU canvas
+  // Hardware WebCodecs GPU canvas + WebAudio real-time stereo player
   const videoCanvasRef = useRef<HTMLCanvasElement>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const gotKeyRef = useRef(false);
   const tsCounterRef = useRef(0);
   const lastMouseMoveRef = useRef(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioNextTimeRef = useRef(0);
+  const audioEnabledRef = useRef(true);
+  audioEnabledRef.current = audioEnabled;
 
   const peer = activeSession?.peer;
   const viewOnly = activeSession?.viewOnly ?? false;
@@ -251,6 +285,7 @@ export function SessionView() {
     if (!peer) return;
     let cancelled = false;
     let unlistenNal: (() => void) | null = null;
+    let unlistenAudio: (() => void) | null = null;
     let unlistenClosed: (() => void) | null = null;
     let unlistenChat: (() => void) | null = null;
     let unlistenMonitors: (() => void) | null = null;
@@ -332,6 +367,51 @@ export function SessionView() {
         unlistenMonitors = await listen<RemoteMonitorInfo[]>("session-monitors", (ev) => {
           if (!cancelled) setMonitors(ev.payload);
         });
+        unlistenAudio = await listen<{ sample_rate: number; channels: number; pcm_b64: string }>(
+          "session-audio",
+          (ev) => {
+            if (cancelled || !audioEnabledRef.current) return;
+            try {
+              const { sample_rate, channels, pcm_b64 } = ev.payload;
+              const raw = base64ToUint8Array(pcm_b64);
+              const ch = Math.max(1, Math.min(2, channels || 2));
+              const sampleCount = Math.floor(raw.byteLength / (2 * ch));
+              if (sampleCount <= 0) return;
+
+              let ctx = audioCtxRef.current;
+              if (!ctx || ctx.state === "closed") {
+                ctx = new AudioContext({ sampleRate: sample_rate || 48000 });
+                audioCtxRef.current = ctx;
+                audioNextTimeRef.current = ctx.currentTime + 0.03;
+              }
+              if (ctx.state === "suspended") {
+                void ctx.resume();
+              }
+
+              const buf = ctx.createBuffer(ch, sampleCount, sample_rate || 48000);
+              const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+              for (let c = 0; c < ch; c++) {
+                const out = buf.getChannelData(c);
+                for (let i = 0; i < sampleCount; i++) {
+                  const s = view.getInt16((i * ch + c) * 2, true);
+                  out[i] = s / 32768;
+                }
+              }
+
+              const src = ctx.createBufferSource();
+              src.buffer = buf;
+              src.connect(ctx.destination);
+              const now = ctx.currentTime;
+              if (audioNextTimeRef.current < now || audioNextTimeRef.current > now + 0.25) {
+                audioNextTimeRef.current = now + 0.025;
+              }
+              src.start(audioNextTimeRef.current);
+              audioNextTimeRef.current += buf.duration;
+            } catch {
+              // ignore transient decode error
+            }
+          }
+        );
         unlistenClosed = await listen("session-closed", () => {
           if (!cancelled) setConnectError("La sesión remota se ha cerrado.");
         });
@@ -345,9 +425,14 @@ export function SessionView() {
     return () => {
       cancelled = true;
       unlistenNal?.();
+      unlistenAudio?.();
       unlistenChat?.();
       unlistenMonitors?.();
       unlistenClosed?.();
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
       if (decoderRef.current) {
         try {
           decoderRef.current.close();
@@ -521,9 +606,9 @@ export function SessionView() {
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (viewOnly || activeSession.whiteboard || !isTauriRuntime() || !videoCanvasRef.current) return;
     const now = performance.now();
-    if (now - lastMouseMoveRef.current < 16) return;
+    if (now - lastMouseMoveRef.current < 12) return;
     lastMouseMoveRef.current = now;
-    const rect = videoCanvasRef.current.getBoundingClientRect();
+    const rect = getRenderedVideoRect(videoCanvasRef.current, scaleMode);
     if (rect.width <= 0 || rect.height <= 0) return;
     const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
@@ -531,8 +616,19 @@ export function SessionView() {
   };
 
   const handleMouseBtn = (e: React.MouseEvent<HTMLCanvasElement>, down: boolean) => {
+    if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+      void audioCtxRef.current.resume();
+    }
     if (viewOnly || activeSession.whiteboard || !isTauriRuntime()) return;
     e.preventDefault();
+    if (videoCanvasRef.current) {
+      const rect = getRenderedVideoRect(videoCanvasRef.current, scaleMode);
+      if (rect.width > 0 && rect.height > 0) {
+        const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+        void import("@tauri-apps/api/core").then(({ invoke }) => invoke("send_mouse_abs", { x, y }));
+      }
+    }
     const btn = e.button === 0 ? 1 : e.button === 2 ? 2 : e.button === 1 ? 3 : 0;
     if (!btn) return;
     const canvas = videoCanvasRef.current;

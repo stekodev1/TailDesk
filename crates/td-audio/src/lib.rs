@@ -1,5 +1,8 @@
 //! Low-latency audio pipeline: 48 kHz stereo 10 ms framing, compact packet codec,
-//! adaptive 20–60 ms jitter buffer, and mute/volume controls (Task 6.5).
+//! adaptive 20–60 ms jitter buffer, mute/volume controls, and Windows WASAPI Loopback capture.
+
+#[cfg(windows)]
+pub mod win_loopback;
 
 use std::collections::BTreeMap;
 

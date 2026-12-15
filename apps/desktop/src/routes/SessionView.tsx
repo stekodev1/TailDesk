@@ -184,6 +184,7 @@ export function SessionView() {
   const wbStrokesRef = useRef<DrawCommand[]>([]);
 
   // Hardware WebCodecs GPU canvas + WebAudio real-time stereo player
+  const viewportRef = useRef<HTMLDivElement>(null);
   const videoCanvasRef = useRef<HTMLCanvasElement>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const gotKeyRef = useRef(false);
@@ -552,6 +553,26 @@ export function SessionView() {
     };
   }, [activeSession, viewOnly, updateSession]);
 
+  // Non-passive native wheel listener so macOS trackpad two-finger scroll NEVER bounces
+  // the WKWebView window and only scrolls the remote PC smoothly.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (viewOnly || activeSession?.whiteboard || !isTauriRuntime()) return;
+      const dy = Math.round(-e.deltaY);
+      const dx = Math.round(e.deltaX);
+      if (dx === 0 && dy === 0) return;
+      void import("@tauri-apps/api/core").then(({ invoke }) =>
+        invoke("send_mouse_wheel", { dx, dy })
+      );
+    };
+    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onNativeWheel);
+  }, [viewOnly, activeSession?.whiteboard]);
+
   if (!activeSession || !peer) return null;
 
   const sendDrawCommand = (cmd: DrawCommand) => {
@@ -643,15 +664,6 @@ export function SessionView() {
       }
       await invoke("send_mouse_button", { button: btn, down });
     });
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (viewOnly || activeSession.whiteboard || !isTauriRuntime()) return;
-    const dy = Math.round(-e.deltaY);
-    const dx = Math.round(e.deltaX);
-    void import("@tauri-apps/api/core").then(({ invoke }) =>
-      invoke("send_mouse_wheel", { dx, dy })
-    );
   };
 
   const handleScreenshot = () => {
@@ -1246,14 +1258,16 @@ export function SessionView() {
         )}
 
         {/* Hardware GPU WebCodecs Viewport (fills 100% height/width AnyDesk style) */}
-        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black">
+        <div
+          ref={viewportRef}
+          className="relative flex flex-1 items-center justify-center overflow-hidden overscroll-none bg-black"
+        >
           <canvas
             ref={videoCanvasRef}
             onMouseMove={handleMouseMove}
             onMouseDown={(e) => handleMouseBtn(e, true)}
             onMouseUp={(e) => handleMouseBtn(e, false)}
             onContextMenu={(e) => e.preventDefault()}
-            onWheel={handleWheel}
             className={`${canvasClass} ${hasVideo ? "block" : "hidden"}`}
           />
           {!hasVideo && (

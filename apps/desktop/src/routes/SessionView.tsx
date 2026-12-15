@@ -146,7 +146,7 @@ function parentPathOf(p: string): string {
 
 export function SessionView() {
   const { t } = useTranslation();
-  const { activeSession, markSessionConnected, updateSession, closeSession } = useAppStore();
+  const { activeSession, config, markSessionConnected, updateSession, closeSession } = useAppStore();
   const [connectError, setConnectError] = useState<string | null>(null);
   const [passwordPrompt, setPasswordPrompt] = useState(false);
   const [passwordInput, setPasswordInput] = useState("");
@@ -194,6 +194,7 @@ export function SessionView() {
   const audioNextTimeRef = useRef(0);
   const audioEnabledRef = useRef(true);
   audioEnabledRef.current = audioEnabled;
+  const pressedHidsRef = useRef<Map<string, number>>(new Map());
 
   const peer = activeSession?.peer;
   const viewOnly = activeSession?.viewOnly ?? false;
@@ -496,6 +497,38 @@ export function SessionView() {
   }, [activeSession?.whiteboard]);
 
   useEffect(() => {
+    const mapCmdCtrl = config.keyboard?.map_cmd_ctrl ?? true;
+    const remoteIsMac = peer?.os === "macos";
+    const remoteIsWin = peer?.os === "windows";
+
+    const resolveMappedHid = (code: string): number | undefined => {
+      const base = CODE_TO_HID[code];
+      if (!base) return undefined;
+      if (!mapCmdCtrl) return base;
+      // Windows -> macOS: map Ctrl (and Win) to macOS Command so Ctrl+C/V/Z/T/W/Space/Tab act as Cmd+...
+      if (!IS_MACOS && remoteIsMac) {
+        if (code === "ControlLeft") return 0xe3;
+        if (code === "ControlRight") return 0xe7;
+      }
+      // macOS -> Windows: map Cmd to Windows Ctrl so Cmd+C/V/Z/T/W/S/A work natively on Windows
+      if (IS_MACOS && remoteIsWin) {
+        if (code === "MetaLeft") return 0xe0;
+        if (code === "MetaRight") return 0xe4;
+      }
+      return base;
+    };
+
+    const sendChord = (hids: number[]) => {
+      void import("@tauri-apps/api/core").then(async ({ invoke }) => {
+        for (const h of hids) {
+          await invoke("send_key_event", { usbHid: h, down: true });
+        }
+        for (let i = hids.length - 1; i >= 0; i--) {
+          await invoke("send_key_event", { usbHid: hids[i], down: false });
+        }
+      });
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = IS_MACOS ? e.metaKey : e.ctrlKey;
       if (mod && e.altKey && e.key.toLowerCase() === "m") {
@@ -512,7 +545,25 @@ export function SessionView() {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
 
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      // Cross-platform App Switcher shortcuts:
+      // - Mac -> Windows: Ctrl+Tab sends Win+Tab (Task View); Option+Tab sends Alt+Tab
+      if (IS_MACOS && remoteIsWin && e.code === "Tab" && e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        sendChord([0xe3, 0x2b]);
+        return;
+      }
+      // - Windows -> Mac: Ctrl+Tab sends Cmd+Tab (App Switcher on Mac)
+      if (!IS_MACOS && remoteIsMac && e.code === "Tab" && e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        sendChord([0xe3, 0x2b]);
+        return;
+      }
+
+      // Spanish/international AltGr characters (@, #, €, [, ], {, }, \, |) + regular printable text
+      const isAltGr =
+        e.getModifierState("AltGraph") ||
+        (e.ctrlKey && e.altKey && !e.metaKey && e.key.length === 1);
+      if (e.key.length === 1 && (isAltGr || (!e.ctrlKey && !e.metaKey))) {
         e.preventDefault();
         const text = e.key;
         void import("@tauri-apps/api/core").then(({ invoke }) =>
@@ -521,9 +572,10 @@ export function SessionView() {
         return;
       }
 
-      const hid = CODE_TO_HID[e.code];
+      const hid = resolveMappedHid(e.code);
       if (hid) {
         e.preventDefault();
+        pressedHidsRef.current.set(e.code, hid);
         void import("@tauri-apps/api/core").then(({ invoke }) =>
           invoke("send_key_event", { usbHid: hid, down: true })
         );
@@ -531,8 +583,17 @@ export function SessionView() {
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (!activeSession?.connected || viewOnly || !isTauriRuntime()) return;
+      const trackedHid = pressedHidsRef.current.get(e.code);
+      if (trackedHid !== undefined) {
+        pressedHidsRef.current.delete(e.code);
+        e.preventDefault();
+        void import("@tauri-apps/api/core").then(({ invoke }) =>
+          invoke("send_key_event", { usbHid: trackedHid, down: false })
+        );
+        return;
+      }
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) return;
-      const hid = CODE_TO_HID[e.code];
+      const hid = resolveMappedHid(e.code);
       if (hid) {
         void import("@tauri-apps/api/core").then(({ invoke }) =>
           invoke("send_key_event", { usbHid: hid, down: false })
@@ -540,6 +601,7 @@ export function SessionView() {
       }
     };
     const onBlur = () => {
+      pressedHidsRef.current.clear();
       if (!activeSession?.connected || viewOnly || !isTauriRuntime()) return;
       void import("@tauri-apps/api/core").then(({ invoke }) => invoke("release_all_keys"));
     };
@@ -551,7 +613,7 @@ export function SessionView() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [activeSession, viewOnly, updateSession]);
+  }, [activeSession, config.keyboard?.map_cmd_ctrl, peer?.os, viewOnly, updateSession]);
 
   // Non-passive native wheel listener so macOS trackpad two-finger scroll NEVER bounces
   // the WKWebView window and only scrolls the remote PC smoothly.
@@ -679,13 +741,25 @@ export function SessionView() {
     showToast("Captura PNG guardada");
   };
 
-  const handleSendWinKey = () => {
+  const sendKeyCombo = (hids: number[], label: string) => {
     if (!isTauriRuntime() || viewOnly) return;
     void import("@tauri-apps/api/core").then(async ({ invoke }) => {
-      await invoke("send_key_event", { usbHid: 0xe3, down: true });
-      await invoke("send_key_event", { usbHid: 0xe3, down: false });
+      for (const h of hids) {
+        await invoke("send_key_event", { usbHid: h, down: true });
+      }
+      for (let i = hids.length - 1; i >= 0; i--) {
+        await invoke("send_key_event", { usbHid: hids[i], down: false });
+      }
     });
-    showToast("Tecla Inicio / Cmd enviada");
+    showToast(`${label} enviado`);
+  };
+
+  const handleSendWinKey = () => {
+    if (peer.os === "macos") {
+      sendKeyCombo([0xe3, 0x2c], "⌘ + Espacio (Spotlight)");
+    } else {
+      sendKeyCombo([0xe3], "Tecla Windows (Inicio)");
+    }
   };
 
   const handleUploadToRemote = async (entry: DirEntryInfo) => {
@@ -1002,8 +1076,37 @@ export function SessionView() {
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
                   >
-                    <Keyboard className="h-3.5 w-3.5 text-text-secondary" /> {SPECIAL_KEY_LABEL}
+                    <Keyboard className="h-3.5 w-3.5 text-text-secondary" />
+                    {peer.os === "macos" ? "Spotlight (⌘ + Espacio)" : SPECIAL_KEY_LABEL}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sendKeyCombo(
+                        [0xe3, 0x2b],
+                        peer.os === "macos" ? "⌘ + Tab (Cambiar app)" : "Win + Tab (Vista de tareas)"
+                      );
+                      setShowControlMenu(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                  >
+                    <Keyboard className="h-3.5 w-3.5 text-text-secondary" />
+                    {peer.os === "macos" ? "Cambiar app (⌘ + Tab)" : "Vista de tareas (Win + Tab)"}
+                  </button>
+
+                  {peer.os === "windows" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sendKeyCombo([0xe2, 0x2b], "Alt + Tab");
+                        setShowControlMenu(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                    >
+                      <Keyboard className="h-3.5 w-3.5 text-text-secondary" /> Cambiar ventana (Alt + Tab)
+                    </button>
+                  )}
 
                   <button
                     type="button"

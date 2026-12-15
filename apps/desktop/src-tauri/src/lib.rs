@@ -17,8 +17,8 @@ use td_common::config::IncomingPolicy;
 use td_common::{brand, AppConfig, AppPaths};
 use td_crypto::{hash_password, verify_password, AuthRateLimiter, DeviceIdentity};
 use td_discovery::{
-    is_allowed_listen_ip, local_lan_ipv4, query_tailscale_status, DiscoveredPeer, RouteKind,
-    TailscaleSummary,
+    is_allowed_listen_ip, is_private_lan_ip, is_tailscale_ip, local_lan_ipv4,
+    query_tailscale_status, DiscoveredPeer, RouteKind, TailscaleSummary,
 };
 use td_proto::v1::{
     clipboard_message::Content as ClipContent, envelope::Msg, input_event::Ev, AuthMethod,
@@ -271,6 +271,13 @@ struct LanBeacon {
     lan_ip: Option<String>,
     tailscale_ip: Option<String>,
     port: u16,
+    #[serde(default)]
+    code_hint: Option<String>,
+}
+
+fn pairing_code_hint(code: &str) -> String {
+    let clean: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+    td_crypto::fingerprint_from_bytes(format!("taildesk-pair-hint-v1:{clean}").as_bytes())
 }
 
 pub struct AppState {
@@ -541,11 +548,14 @@ async fn read_len_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_slice(&buf).map_err(|e| e.to_string())
 }
 
-/// Zero-config LAN peer discovery over UDP 47801 so Windows and macOS automatically find each
-/// other on the local network even when macOS Tailscale CLI is sandboxed.
+/// Zero-config LAN + Tailscale peer discovery over UDP 47801.
+/// Sends directed subnet broadcasts from the real LAN NIC (avoiding WSL/Hyper-V/VirtualBox
+/// virtual adapters on Windows) AND unicast beacons to Tailscale peers so both LAN and
+/// Tailscale peers discover each other and resolve 6-digit pairing codes seamlessly.
 fn spawn_lan_discovery(
     own_id: String,
     config: Arc<Mutex<AppConfig>>,
+    pairing_code: Arc<Mutex<String>>,
     tailscale_cache: Arc<Mutex<Option<CachedTailscale>>>,
     lan_peers: Arc<Mutex<HashMap<String, (Instant, LanBeacon)>>>,
 ) {
@@ -565,8 +575,14 @@ fn spawn_lan_discovery(
                 if beacon.device_id == own_id_rx || beacon.device_id.is_empty() {
                     continue;
                 }
-                if beacon.lan_ip.is_none() {
-                    beacon.lan_ip = Some(src.ip().to_string());
+                let src_ip = src.ip();
+                if is_tailscale_ip(src_ip) {
+                    beacon.tailscale_ip = Some(src_ip.to_string());
+                } else if is_private_lan_ip(src_ip) && !src_ip.is_loopback() {
+                    // Always prefer the real source IP we just received packets from on LAN
+                    beacon.lan_ip = Some(src_ip.to_string());
+                } else if beacon.lan_ip.is_none() {
+                    beacon.lan_ip = Some(src_ip.to_string());
                 }
                 let mut map = peers_rx.lock().expect("lan peers lock");
                 map.insert(beacon.device_id.clone(), (Instant::now(), beacon));
@@ -575,12 +591,12 @@ fn spawn_lan_discovery(
     });
 
     tauri::async_runtime::spawn(async move {
-        let Ok(sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-        else {
-            return;
-        };
-        let _ = sock.set_broadcast(true);
-        let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), LAN_DISCOVERY_PORT);
+        let fallback_sock =
+            UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)).ok();
+        if let Some(ref s) = fallback_sock {
+            let _ = s.set_broadcast(true);
+        }
+        let global_bcast = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), LAN_DISCOVERY_PORT);
         let os_name = if cfg!(target_os = "macos") {
             "macos"
         } else if cfg!(windows) {
@@ -594,18 +610,47 @@ fn spawn_lan_discovery(
                 let cfg = config.lock().expect("config lock");
                 (cfg.device_name.clone(), cfg.network.port)
             };
+            let code_hint = {
+                let code = pairing_code.lock().expect("code lock").clone();
+                Some(pairing_code_hint(&code))
+            };
             let ts = get_tailscale_cached(Arc::clone(&tailscale_cache)).await;
-            let lan_ip = local_lan_ipv4().map(|ip| ip.to_string());
+            let lan_ip_opt = local_lan_ipv4();
             let beacon = LanBeacon {
                 device_id: own_id.clone(),
                 name,
                 os: os_name.to_string(),
-                lan_ip,
+                lan_ip: lan_ip_opt.map(|ip| ip.to_string()),
                 tailscale_ip: ts.self_ip.map(|ip| ip.to_string()),
                 port,
+                code_hint,
             };
             if let Ok(payload) = serde_json::to_vec(&beacon) {
-                let _ = sock.send_to(&payload, target);
+                // 1. Bind directly to the real LAN IPv4 NIC so Windows/macOS never route
+                //    broadcasts out WSL/Hyper-V/VirtualBox adapters.
+                if let Some(IpAddr::V4(v4)) = lan_ip_opt {
+                    let [a, b, c, _] = v4.octets();
+                    let subnet_bcast = SocketAddr::new(
+                        IpAddr::V4(Ipv4Addr::new(a, b, c, 255)),
+                        LAN_DISCOVERY_PORT,
+                    );
+                    if let Ok(nic_sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(v4), 0)) {
+                        let _ = nic_sock.set_broadcast(true);
+                        let _ = nic_sock.send_to(&payload, subnet_bcast);
+                        let _ = nic_sock.send_to(&payload, global_bcast);
+                    }
+                }
+                // 2. Fallback global broadcast
+                if let Some(ref s) = fallback_sock {
+                    let _ = s.send_to(&payload, global_bcast);
+                    // 3. Direct unicast UDP 47801 to every Tailscale peer so 6-digit codes
+                    //    and LAN/Tailscale metadata sync even across L3 / different networks.
+                    for peer in &ts.peers {
+                        if let Some(ts_ip) = peer.tailscale_ip {
+                            let _ = s.send_to(&payload, SocketAddr::new(ts_ip, LAN_DISCOVERY_PORT));
+                        }
+                    }
+                }
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
@@ -1365,33 +1410,117 @@ fn disable_unattended_password(state: State<'_, AppState>) -> Result<(), String>
     Ok(())
 }
 
+/// Race candidate IPs using Happy Eyeballs (LAN first, then Tailscale 150 ms later).
+/// Returns the first QUIC connection that succeeds so stale Tailscale IPs never block LAN
+/// connections and vice versa.
+async fn connect_quic_happy_eyeballs(
+    mut candidates: Vec<IpAddr>,
+    port: u16,
+) -> Result<(quinn::Connection, IpAddr), String> {
+    // Deduplicate while sorting private LAN IPs before Tailscale IPs
+    candidates.sort_by_key(|ip| {
+        if is_private_lan_ip(*ip) && !is_tailscale_ip(*ip) {
+            0u8
+        } else if is_tailscale_ip(*ip) {
+            1u8
+        } else {
+            2u8
+        }
+    });
+    candidates.dedup();
+    if candidates.is_empty() {
+        return Err("No hay ninguna dirección IP válida para conectar.".into());
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, ip) in candidates.iter().copied().enumerate() {
+        let remote = SocketAddr::new(ip, port);
+        set.spawn(async move {
+            if idx > 0 {
+                tokio::time::sleep(Duration::from_millis(150 * idx as u64)).await;
+            }
+            let client = QuicClient::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
+                .map_err(|e| format!("{remote}: {e}"))?;
+            let conn = tokio::time::timeout(
+                Duration::from_secs(5),
+                client.connect(remote, FingerprintPolicy::AcceptAny),
+            )
+            .await
+            .map_err(|_| format!("Tiempo de espera agotado en {remote}"))?
+            .map_err(|e| format!("{remote}: {e}"))?;
+            Ok::<(quinn::Connection, IpAddr), String>((conn, ip))
+        });
+    }
+
+    let mut errors = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok((conn, ip))) => {
+                set.abort_all();
+                return Ok((conn, ip));
+            }
+            Ok(Err(e)) => errors.push(e),
+            Err(e) => errors.push(e.to_string()),
+        }
+    }
+
+    let tried = candidates
+        .iter()
+        .map(|ip| format!("{ip}:{port}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!(
+        "No se pudo conectar ({tried}). Asegúrate de que TailDesk está abierto en el otro equipo y el puerto UDP {port} está permitido."
+    ))
+}
+
+fn collect_candidate_ips(
+    state: &AppState,
+    primary_ip: &str,
+    alt_ips: Option<Vec<String>>,
+) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    let trimmed = primary_ip.trim();
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        out.push(ip);
+    }
+    if let Some(alts) = alt_ips {
+        for raw in alts {
+            if let Ok(ip) = raw.trim().parse::<IpAddr>() {
+                out.push(ip);
+            }
+        }
+    }
+    // Enrich with live LAN beacons that match by IP, device_id, or name
+    let peers = state.lan_peers.lock().expect("lan peers lock");
+    for (_, beacon) in peers.values() {
+        let matches = beacon.lan_ip.as_deref() == Some(trimmed)
+            || beacon.tailscale_ip.as_deref() == Some(trimmed)
+            || beacon.device_id == trimmed
+            || beacon.name.eq_ignore_ascii_case(trimmed);
+        if matches {
+            if let Some(ip) = beacon.lan_ip.as_deref().and_then(|s| s.parse().ok()) {
+                out.push(ip);
+            }
+            if let Some(ip) = beacon.tailscale_ip.as_deref().and_then(|s| s.parse().ok()) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
 #[tauri::command]
 async fn connect_session(
     app: AppHandle,
     state: State<'_, AppState>,
     ip: String,
+    alt_ips: Option<Vec<String>>,
     port: u16,
     password: Option<String>,
 ) -> Result<(), String> {
-    let target_ip: IpAddr = ip
-        .trim()
-        .parse()
-        .map_err(|_| format!("IP inválida: {ip}"))?;
-    let remote = SocketAddr::new(target_ip, port);
-
-    let client = QuicClient::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-        .map_err(|e| e.to_string())?;
-    let conn = tokio::time::timeout(
-        Duration::from_secs(6),
-        client.connect(remote, FingerprintPolicy::AcceptAny),
-    )
-    .await
-    .map_err(|_| {
-        format!(
-            "Tiempo de espera agotado conectando a {remote}. Asegúrate de que TailDesk está abierto en el otro equipo y el puerto UDP {port} está permitido."
-        )
-    })?
-    .map_err(|e| format!("Error QUIC conectando a {remote}: {e}"))?;
+    let candidates = collect_candidate_ips(&state, &ip, alt_ips);
+    let (conn, _connected_ip) = connect_quic_happy_eyeballs(candidates, port).await?;
 
     // 1. Authenticate over control stream #0 (TLS 1.3 encrypted)
     let (mut ctrl_send, mut ctrl_recv) = conn
@@ -2018,12 +2147,13 @@ async fn list_discovered_peers(state: State<'_, AppState>) -> Result<Vec<Discove
 
     let live_lan: Vec<LanBeacon> = {
         let mut map = state.lan_peers.lock().expect("lan peers lock");
-        map.retain(|_, (seen, _)| seen.elapsed() < Duration::from_secs(12));
+        map.retain(|_, (seen, _)| seen.elapsed() < Duration::from_secs(15));
         map.values().map(|(_, b)| b.clone()).collect()
     };
 
     let mut out: Vec<DiscoveredPeer> = Vec::new();
     let mut seen_ts_ips: Vec<IpAddr> = Vec::new();
+    let mut seen_names: Vec<String> = Vec::new();
 
     for b in live_lan {
         let lan_ip = b.lan_ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok());
@@ -2034,6 +2164,12 @@ async fn list_discovered_peers(state: State<'_, AppState>) -> Result<Vec<Discove
         if let Some(ip) = ts_ip {
             seen_ts_ips.push(ip);
         }
+        seen_names.push(b.name.to_ascii_lowercase());
+        let route = if lan_ip.is_some() {
+            RouteKind::LanDirect
+        } else {
+            RouteKind::TailscaleDirect
+        };
         out.push(DiscoveredPeer {
             id: b.device_id,
             name: b.name,
@@ -2042,9 +2178,9 @@ async fn list_discovered_peers(state: State<'_, AppState>) -> Result<Vec<Discove
             tailscale_ip: ts_ip,
             lan_ip,
             online: true,
-            route: RouteKind::LanDirect,
+            route,
             relay_region: None,
-            rtt_ms: Some(2),
+            rtt_ms: Some(if lan_ip.is_some() { 2 } else { 14 }),
             tailscale_user: ts.tailnet_name.clone(),
         });
     }
@@ -2054,15 +2190,164 @@ async fn list_discovered_peers(state: State<'_, AppState>) -> Result<Vec<Discove
         if !(os.contains("windows") || os.contains("mac") || os.contains("linux")) {
             continue;
         }
+        let norm_name = p.name.to_ascii_lowercase();
+        if let Some(existing) = out.iter_mut().find(|e| {
+            (p.tailscale_ip.is_some() && e.tailscale_ip == p.tailscale_ip)
+                || e.name.to_ascii_lowercase() == norm_name
+        }) {
+            if existing.tailscale_ip.is_none() {
+                existing.tailscale_ip = p.tailscale_ip;
+            }
+            continue;
+        }
         if let Some(ts_ip) = p.tailscale_ip {
             if seen_ts_ips.contains(&ts_ip) {
                 continue;
             }
         }
+        if seen_names.contains(&norm_name) {
+            continue;
+        }
         out.push(p);
     }
 
     Ok(out)
+}
+
+/// Resolve a 6-digit pairing code to a reachable peer across BOTH LAN and Tailscale.
+#[tauri::command]
+async fn resolve_pairing_code(
+    state: State<'_, AppState>,
+    code: String,
+) -> Result<DiscoveredPeer, String> {
+    let clean: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean.len() != 6 {
+        return Err("Introduce un código de 6 dígitos (ej. 482 917).".into());
+    }
+    let hint = pairing_code_hint(&clean);
+
+    // 1. Instant lookup in live LAN + Tailscale beacons by cryptographic code_hint
+    {
+        let mut map = state.lan_peers.lock().expect("lan peers lock");
+        map.retain(|_, (seen, _)| seen.elapsed() < Duration::from_secs(15));
+        if let Some((_, b)) = map
+            .values()
+            .find(|(_, b)| b.code_hint.as_deref() == Some(hint.as_str()))
+        {
+            let lan_ip = b.lan_ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok());
+            let ts_ip = b
+                .tailscale_ip
+                .as_deref()
+                .and_then(|s| s.parse::<IpAddr>().ok());
+            return Ok(DiscoveredPeer {
+                id: b.device_id.clone(),
+                name: b.name.clone(),
+                dns_name: None,
+                os: b.os.clone(),
+                tailscale_ip: ts_ip,
+                lan_ip,
+                online: true,
+                route: if lan_ip.is_some() {
+                    RouteKind::LanDirect
+                } else {
+                    RouteKind::TailscaleDirect
+                },
+                relay_region: None,
+                rtt_ms: Some(if lan_ip.is_some() { 2 } else { 14 }),
+                tailscale_user: None,
+            });
+        }
+    }
+
+    // 2. Fallback: probe online Tailscale peers & paired devices in parallel with the 6-digit code
+    let ts = get_tailscale_cached(Arc::clone(&state.tailscale_cache)).await;
+    let port = state.config.lock().expect("config lock").network.port;
+    let mut candidates: Vec<DiscoveredPeer> = ts
+        .peers
+        .into_iter()
+        .filter(|p| p.online && (p.lan_ip.is_some() || p.tailscale_ip.is_some()))
+        .collect();
+    {
+        let paired = state.paired_devices.lock().expect("paired lock");
+        for dev in paired.iter() {
+            if let Ok(ip) = dev.ip.parse::<IpAddr>() {
+                let already = candidates
+                    .iter()
+                    .any(|c| c.lan_ip == Some(ip) || c.tailscale_ip == Some(ip));
+                if !already {
+                    candidates.push(DiscoveredPeer {
+                        id: dev.id.clone(),
+                        name: dev.name.clone(),
+                        dns_name: None,
+                        os: dev.os.clone(),
+                        tailscale_ip: if is_tailscale_ip(ip) { Some(ip) } else { None },
+                        lan_ip: if is_private_lan_ip(ip) && !is_tailscale_ip(ip) {
+                            Some(ip)
+                        } else {
+                            None
+                        },
+                        online: true,
+                        route: if is_tailscale_ip(ip) {
+                            RouteKind::TailscaleDirect
+                        } else {
+                            RouteKind::LanDirect
+                        },
+                        relay_region: None,
+                        rtt_ms: Some(10),
+                        tailscale_user: None,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    for peer in candidates {
+        let code_try = clean.clone();
+        set.spawn(async move {
+            let mut ips = Vec::new();
+            if let Some(ip) = peer.lan_ip {
+                ips.push(ip);
+            }
+            if let Some(ip) = peer.tailscale_ip {
+                ips.push(ip);
+            }
+            let (conn, _) = connect_quic_happy_eyeballs(ips, port).await.ok()?;
+            let (mut send, mut recv) = conn.open_bi().await.ok()?;
+            send_proto(
+                &mut send,
+                &Envelope {
+                    msg: Some(Msg::AuthRequest(AuthRequest {
+                        method: AuthMethod::AuthPake as i32,
+                        spake2_msg: code_try.into_bytes(),
+                        session_token: Vec::new(),
+                        requested_permissions: None,
+                    })),
+                },
+            )
+            .await
+            .ok()?;
+            let env =
+                tokio::time::timeout(Duration::from_secs(3), recv_proto::<Envelope>(&mut recv))
+                    .await
+                    .ok()?
+                    .ok()?;
+            conn.close(0u32.into(), b"code_probe");
+            match env.msg {
+                Some(Msg::AuthResult(res)) if res.ok => Some(peer),
+                _ => None,
+            }
+        });
+    }
+
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(found)) = res {
+            set.abort_all();
+            return Ok(found);
+        }
+    }
+
+    Err("No se encontró ningún equipo en LAN ni en Tailscale con ese código. Asegúrate de que TailDesk está abierto en el otro equipo.".into())
 }
 
 #[tauri::command]
@@ -2086,26 +2371,15 @@ fn list_paired_devices(state: State<'_, AppState>) -> Vec<PairedDevice> {
 async fn pair_device(
     state: State<'_, AppState>,
     ip: String,
+    alt_ips: Option<Vec<String>>,
     port: u16,
     code: String,
     name: String,
     os: String,
 ) -> Result<PairedDevice, String> {
-    let target_ip: IpAddr = ip
-        .trim()
-        .parse()
-        .map_err(|_| format!("IP inválida: {ip}"))?;
-    let remote = SocketAddr::new(target_ip, port);
-
-    let client = QuicClient::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-        .map_err(|e| e.to_string())?;
-    let conn = tokio::time::timeout(
-        Duration::from_secs(6),
-        client.connect(remote, FingerprintPolicy::AcceptAny),
-    )
-    .await
-    .map_err(|_| format!("No se pudo conectar con {remote} para emparejar."))?
-    .map_err(|e| format!("Error QUIC emparejando con {remote}: {e}"))?;
+    let candidates = collect_candidate_ips(&state, &ip, alt_ips);
+    let (conn, connected_ip) = connect_quic_happy_eyeballs(candidates, port).await?;
+    let effective_ip = connected_ip.to_string();
 
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
     send_proto(
@@ -2144,14 +2418,14 @@ async fn pair_device(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let dev = PairedDevice {
-        id: ip.trim().to_string(),
+        id: effective_ip.clone(),
         name: if name.trim().is_empty() {
-            ip.trim().to_string()
+            effective_ip.clone()
         } else {
             name.trim().to_string()
         },
         os,
-        ip: ip.trim().to_string(),
+        ip: effective_ip,
         port,
         paired_at_unix: now_unix,
         modules: DeviceModules::default(),
@@ -2312,6 +2586,7 @@ pub fn run() {
     let own_dev_id = state.identity.device_id();
     let host_cfg = Arc::clone(&state.config);
     let host_code = Arc::clone(&state.pairing_code);
+    let lan_code = Arc::clone(&state.pairing_code);
     let lan_cfg = Arc::clone(&state.config);
     let lan_ts = Arc::clone(&state.tailscale_cache);
     let lan_peers = Arc::clone(&state.lan_peers);
@@ -2327,12 +2602,13 @@ pub fn run() {
                 host_code,
                 host_port,
             );
-            spawn_lan_discovery(own_dev_id, lan_cfg, lan_ts, lan_peers);
+            spawn_lan_discovery(own_dev_id, lan_cfg, lan_code, lan_ts, lan_peers);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             connect_session,
             disconnect_session,
+            resolve_pairing_code,
             configure_kvm,
             get_desk_link_status,
             send_chat_message,

@@ -23,6 +23,9 @@ export interface PeerDevice {
   route: RouteKind;
   rtt_ms: number | null;
   ip: string;
+  lan_ip?: string | null;
+  tailscale_ip?: string | null;
+  initial_password?: string;
   favorite?: boolean;
   recent?: boolean;
   tags?: string[];
@@ -113,10 +116,15 @@ export async function fetchRealPeers(): Promise<PeerDevice[]> {
 
   const recentIps = new Set(recents.map((r) => r.ip));
   const map = new Map<string, PeerDevice>();
+  const seenNames = new Set<string>();
+  const seenIds = new Set<string>();
 
   for (const p of discovered) {
     const ip = p.lan_ip ?? p.tailscale_ip ?? "";
     if (!ip) continue;
+    const normName = p.name.trim().toLowerCase();
+    seenNames.add(normName);
+    seenIds.add(p.id);
     map.set(ip, {
       id: p.id,
       formatted_id: ip,
@@ -125,20 +133,24 @@ export async function fetchRealPeers(): Promise<PeerDevice[]> {
       route: p.route,
       rtt_ms: p.rtt_ms,
       ip,
-      recent: recentIps.has(ip),
+      lan_ip: p.lan_ip,
+      tailscale_ip: p.tailscale_ip,
+      recent: recentIps.has(ip) || (p.tailscale_ip ? recentIps.has(p.tailscale_ip) : false),
       fingerprint: "TOFU",
       tailscale_user: p.tailscale_user ?? undefined,
     });
   }
 
   for (const r of recents) {
-    if (!map.has(r.ip)) {
+    const normName = r.name.trim().toLowerCase();
+    // Never show a stale recent entry (e.g. old Tailscale IP) if that device is already live
+    if (!map.has(r.ip) && !seenIds.has(r.id) && !seenNames.has(normName)) {
       map.set(r.ip, {
         id: r.id,
         formatted_id: r.ip,
         name: r.name,
         os: normalizeOs(r.os),
-        route: (r.route as RouteKind) || "offline",
+        route: "offline",
         rtt_ms: null,
         ip: r.ip,
         recent: true,
@@ -148,6 +160,30 @@ export async function fetchRealPeers(): Promise<PeerDevice[]> {
   }
 
   return Array.from(map.values());
+}
+
+export async function resolvePairingCode(code: string): Promise<PeerDevice> {
+  const clean = code.replace(/\D+/g, "");
+  if (!isTauriRuntime()) {
+    return { ...DEMO_PEERS[0], initial_password: clean };
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  const p = await invoke<RawDiscoveredPeer>("resolve_pairing_code", { code: clean });
+  const ip = p.lan_ip ?? p.tailscale_ip ?? "";
+  return {
+    id: p.id,
+    formatted_id: ip,
+    name: p.name,
+    os: normalizeOs(p.os),
+    route: p.route,
+    rtt_ms: p.rtt_ms,
+    ip,
+    lan_ip: p.lan_ip,
+    tailscale_ip: p.tailscale_ip,
+    initial_password: clean,
+    fingerprint: "TOFU",
+    tailscale_user: p.tailscale_user ?? undefined,
+  };
 }
 
 export async function persistRecentPeer(peer: PeerDevice): Promise<void> {

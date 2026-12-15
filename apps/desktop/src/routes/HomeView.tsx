@@ -34,7 +34,6 @@ import { AddressBar } from "@/components/ui/AddressBar";
 import { Button } from "@/components/ui/Button";
 import { DeviceCard, DeviceRow } from "@/components/ui/DeviceCard";
 import { LogoMark, Wordmark } from "@/components/ui/Logo";
-import { IdDisplay } from "@/components/ui/Primitives";
 import { IS_MACOS } from "@/lib/platform";
 import {
   ClipboardHubPage,
@@ -53,6 +52,7 @@ import {
   pairDevice,
   PairedDevice,
   PeerDevice,
+  resolvePairingCode,
   rotatePairingCode,
   unpairDevice,
   updatePairedModules,
@@ -179,6 +179,8 @@ export function HomeView() {
   const [pairCodeInput, setPairCodeInput] = useState("");
   const [pairErr, setPairErr] = useState<string | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [codeLookupMsg, setCodeLookupMsg] = useState<string | null>(null);
+  const [codeLookupBusy, setCodeLookupBusy] = useState(false);
 
   useEffect(() => {
     const close = () => setCtxMenu(null);
@@ -244,9 +246,23 @@ export function HomeView() {
     setTimeout(() => void refreshPermissions(), 2000);
   };
 
-  const handleConnectQuery = (target: string | PeerDevice) => {
+  const handleConnectQuery = async (target: string | PeerDevice) => {
+    setCodeLookupMsg(null);
     if (typeof target !== "string") {
       startSession(target, false);
+      return;
+    }
+    const cleanDigits = target.replace(/\s+/g, "");
+    if (/^\d{6}$/.test(cleanDigits)) {
+      setCodeLookupBusy(true);
+      try {
+        const resolved = await resolvePairingCode(cleanDigits);
+        startSession(resolved, false);
+      } catch (err) {
+        setCodeLookupMsg(String(err));
+      } finally {
+        setCodeLookupBusy(false);
+      }
       return;
     }
     startSession(
@@ -255,10 +271,10 @@ export function HomeView() {
         formatted_id: target,
         name: target,
         os: "windows",
-        route: "tailscale_direct",
-        rtt_ms: 14,
+        route: "lan_direct",
+        rtt_ms: 2,
         ip: target,
-        fingerprint: "NEW0-1122-3344-5566",
+        fingerprint: "TOFU",
       },
       false
     );
@@ -317,26 +333,11 @@ export function HomeView() {
             })}
           </nav>
 
-          {/* ESTE EQUIPO */}
-          <div className="rounded-xl border border-border-subtle bg-bg-base/80 p-3">
-            <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-text-tertiary">
-              {t("app.thisDevice")}
-            </div>
-            <IdDisplay formattedId={localDevice.formatted_id} />
-            <div className="mt-1 text-[13px] font-semibold text-text-primary">
-              {localDevice.device_name}
-            </div>
-            <div className="mt-1 space-y-0.5 font-mono text-[11px] text-text-secondary">
-              {localDevice.tailscale_ip && <div>{localDevice.tailscale_ip} · Tailscale</div>}
-              {localDevice.lan_ip && <div>{localDevice.lan_ip} · LAN</div>}
-            </div>
-          </div>
-
-          {/* 6-digit Pairing Code Card */}
-          <div className="rounded-lg border border-brand/25 bg-brand-subtle/40 p-3">
+          {/* UNIFIED THIS DEVICE + 6-DIGIT ACCESS CODE */}
+          <div className="rounded-xl border border-brand/25 bg-bg-base/85 p-3.5">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-brand">
-                <KeyRound className="h-3.5 w-3.5" /> Código de emparejamiento
+              <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-brand">
+                <KeyRound className="h-3.5 w-3.5" /> Tu código de acceso
               </span>
               <button
                 type="button"
@@ -348,7 +349,7 @@ export function HomeView() {
               </button>
             </div>
             <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="font-mono text-[22px] font-bold tracking-[0.12em] text-text-primary">
+              <span className="font-mono text-[24px] font-bold tracking-[0.14em] text-text-primary">
                 {pairingCode}
               </span>
               <button
@@ -363,6 +364,15 @@ export function HomeView() {
               >
                 {copiedCode ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
               </button>
+            </div>
+            <div className="mt-2 border-t border-border-subtle pt-2">
+              <div className="truncate text-[12.5px] font-semibold text-text-primary">
+                {localDevice.device_name}
+              </div>
+              <div className="mt-0.5 space-y-0.5 font-mono text-[11px] text-text-tertiary">
+                {localDevice.lan_ip && <div>{localDevice.lan_ip} · LAN</div>}
+                {localDevice.tailscale_ip && <div>{localDevice.tailscale_ip} · Tailscale</div>}
+              </div>
             </div>
           </div>
 
@@ -640,7 +650,20 @@ export function HomeView() {
             </div>
           )}
 
-          <AddressBar peers={peers} onConnect={handleConnectQuery} />
+          <AddressBar peers={peers} onConnect={(q) => void handleConnectQuery(q)} />
+          {(codeLookupBusy || codeLookupMsg) && (
+            <div
+              className={`rounded-lg border px-3.5 py-2 text-[12.5px] ${
+                codeLookupBusy
+                  ? "border-brand/30 bg-brand-subtle/40 text-text-primary"
+                  : "border-danger/30 bg-danger/10 text-danger"
+              }`}
+            >
+              {codeLookupBusy
+                ? "Buscando equipo con ese código en LAN y Tailscale..."
+                : codeLookupMsg}
+            </div>
+          )}
 
           {/* Tabs + View Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-2">

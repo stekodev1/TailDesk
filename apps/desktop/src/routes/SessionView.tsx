@@ -175,10 +175,14 @@ export function SessionView() {
       }
       try {
         const { invoke } = await import("@tauri-apps/api/core");
+        const altIps = [peer.lan_ip, peer.tailscale_ip].filter(
+          (v): v is string => Boolean(v && v !== peer.ip)
+        );
         await invoke("connect_session", {
           ip: peer.ip,
+          altIps,
           port: 47800,
-          password: password ?? null,
+          password: password ?? peer.initial_password ?? null,
         });
         setPasswordPrompt(false);
         setPasswordInput("");
@@ -293,7 +297,7 @@ export function SessionView() {
         });
       }
       if (!cancelled) {
-        await attemptConnect();
+        await attemptConnect(peer.initial_password);
       }
     };
 

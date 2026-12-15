@@ -69,8 +69,8 @@ export function AddressBar({
           }}
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
-          placeholder={t("addressBar.placeholder")}
-          aria-label={t("addressBar.placeholder")}
+          placeholder="Código de 6 dígitos (LAN o Tailscale) o IP del equipo..."
+          aria-label="Código de 6 dígitos o IP del equipo"
           className="h-full flex-1 bg-transparent text-[14px] text-text-primary placeholder:text-text-tertiary focus:outline-none"
         />
         <Button type="submit" variant="primary" size="md">

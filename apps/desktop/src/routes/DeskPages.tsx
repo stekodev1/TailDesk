@@ -304,6 +304,60 @@ export function ScreenHubPage({
   onOpenScreen: (peer: PeerDevice) => void;
   onViewOnly: (peer: PeerDevice) => void;
 }) {
+  const [localMonitors, setLocalMonitors] = useState<
+    { id: number; name: string; width: number; height: number; primary: boolean }[]
+  >([]);
+  const [selectedShareMonitor, setSelectedShareMonitor] = useState(0);
+  const [shareAudio, setShareAudio] = useState(true);
+  const [shareViewOnly, setShareViewOnly] = useState(true);
+  const [sharingActive, setSharingActive] = useState(false);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      setLocalMonitors([{ id: 0, name: "Pantalla principal", width: 1920, height: 1080, primary: true }]);
+      return;
+    }
+    void import("@tauri-apps/api/core").then(async ({ invoke }) => {
+      const [mons, st] = await Promise.all([
+        invoke<{ id: number; name: string; width: number; height: number; primary: boolean }[]>(
+          "list_local_monitors"
+        ),
+        invoke<{ active: boolean; monitor_id: number; share_audio: boolean; view_only: boolean }>(
+          "get_screen_share_state"
+        ),
+      ]);
+      setLocalMonitors(mons);
+      setSelectedShareMonitor(mons.length === 1 ? mons[0].id : st.monitor_id);
+      setShareAudio(st.share_audio);
+      setShareViewOnly(st.view_only);
+      setSharingActive(st.active);
+    });
+  }, []);
+
+  const applyShareState = async (next: {
+    active?: boolean;
+    monitorId?: number;
+    audio?: boolean;
+    viewOnly?: boolean;
+  }) => {
+    const active = next.active ?? sharingActive;
+    const monitorId = next.monitorId ?? selectedShareMonitor;
+    const audio = next.audio ?? shareAudio;
+    const viewOnly = next.viewOnly ?? shareViewOnly;
+    setSharingActive(active);
+    setSelectedShareMonitor(monitorId);
+    setShareAudio(audio);
+    setShareViewOnly(viewOnly);
+    if (!isTauriRuntime()) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_screen_share_state", {
+      active,
+      monitorId,
+      shareAudio: audio,
+      viewOnly,
+    });
+  };
+
   const combined: PeerDevice[] = [
     ...paired.map(
       (d) =>
@@ -325,14 +379,92 @@ export function ScreenHubPage({
     <div className="space-y-6">
       <div>
         <div className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand-subtle px-2.5 py-0.5 text-[11px] font-semibold text-brand">
-          <Sparkles className="h-3 w-3" /> WebCodecs GPU · H.264 60 FPS · Baja latencia
+          <Sparkles className="h-3 w-3" /> 1080p · 60 FPS reales · WebCodecs GPU · Ultra baja latencia
         </div>
         <h1 className="mt-2 text-[24px] font-bold tracking-[-0.02em] text-text-primary">
-          Pantalla remota y espejo en ventana
+          Compartir pantalla y vista remota
         </h1>
         <p className="mt-1 text-[14px] text-text-secondary">
-          Trae la pantalla completa de tu otro ordenador a una ventana fluida a 60 FPS acelerada por GPU.
+          Comparte tu pantalla en 1080p 60 FPS con audio opcional (solo ver, sin ceder control) o abre la pantalla de tu otro equipo.
         </p>
+      </div>
+
+      {/* Compartir MI pantalla (auto-detecta 1 pantalla en Mac o múltiples en PC) */}
+      <div className="rounded-2xl border border-brand/30 bg-bg-surface/90 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[15px] font-semibold text-text-primary">
+              <Monitor className="h-4 w-4 text-brand" />
+              Compartir mi pantalla (1080p 60 FPS)
+              {sharingActive && (
+                <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-[11px] font-semibold text-success">
+                  ● Compartiendo en vivo
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[12.5px] text-text-secondary">
+              {localMonitors.length <= 1
+                ? `Pantalla única detectada (${localMonitors[0]?.width ?? 1920}×${localMonitors[0]?.height ?? 1080}) — lista para compartir.`
+                : `${localMonitors.length} pantallas detectadas — elige cuál quieres compartir:`}
+            </p>
+          </div>
+          <Button
+            variant={sharingActive ? "danger" : "primary"}
+            onClick={() => void applyShareState({ active: !sharingActive })}
+          >
+            <Play className="h-4 w-4" />
+            {sharingActive ? "Detener compartición" : "Compartir pantalla"}
+          </Button>
+        </div>
+
+        {/* Selector visual de monitores (solo si hay más de 1 pantalla, ej. PC con 3 monitores) */}
+        {localMonitors.length > 1 && (
+          <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
+            {localMonitors.map((m, idx) => {
+              const active = selectedShareMonitor === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => void applyShareState({ monitorId: m.id })}
+                  className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all ${
+                    active
+                      ? "border-brand bg-brand-subtle text-text-primary ring-1 ring-brand/40"
+                      : "border-border-subtle bg-bg-base text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-bg-elevated font-mono text-[14px] font-bold text-brand">
+                    {idx + 1}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold">
+                      Pantalla {idx + 1} {m.primary ? "(Principal)" : ""}
+                    </div>
+                    <div className="font-mono text-[11px] text-text-tertiary">
+                      {m.width}×{m.height} · 60 FPS
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Opciones: Compartir audio + Solo ver */}
+        <div className="mt-4 grid gap-3 border-t border-border-subtle pt-4 sm:grid-cols-2">
+          <Toggle
+            checked={shareAudio}
+            onChange={(v) => void applyShareState({ audio: v })}
+            label="Compartir audio"
+            description="Incluye el sonido de este equipo al compartir pantalla"
+          />
+          <Toggle
+            checked={shareViewOnly}
+            onChange={(v) => void applyShareState({ viewOnly: v })}
+            label="Solo visualización (sin control)"
+            description="El otro equipo puede ver tu pantalla pero no mover tu ratón ni teclado"
+          />
+        </div>
       </div>
 
       {combined.length === 0 ? (
@@ -354,17 +486,17 @@ export function ScreenHubPage({
                   <div>
                     <div className="text-[16px] font-semibold text-text-primary">{peer.name}</div>
                     <div className="font-mono text-[12px] text-text-tertiary">
-                      {peer.ip} · H.264 60 FPS GPU
+                      {peer.ip} · 1080p 60 FPS GPU
                     </div>
                   </div>
                 </div>
               </div>
               <div className="mt-5 flex gap-2">
-                <Button variant="primary" className="flex-1" onClick={() => onOpenScreen(peer)}>
-                  <Play className="h-4 w-4" /> Abrir pantalla
+                <Button variant="primary" className="flex-1" onClick={() => onViewOnly(peer)}>
+                  <Eye className="h-4 w-4" /> Ver pantalla (1080p 60)
                 </Button>
-                <Button variant="secondary" onClick={() => onViewOnly(peer)}>
-                  <Eye className="h-4 w-4" /> Solo ver
+                <Button variant="secondary" onClick={() => onOpenScreen(peer)}>
+                  <Play className="h-4 w-4" /> Controlar
                 </Button>
               </div>
             </div>

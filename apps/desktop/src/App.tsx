@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import i18n from "@/i18n";
 import { applyPlatformDataset } from "@/lib/platform";
 import { fetchConfig, fetchLocalDevice, fetchRealPeers } from "@/lib/tauri";
+import { AnnotationOverlay } from "@/routes/AnnotationOverlay";
 import { DesignCatalogView } from "@/routes/DesignCatalogView";
 import { HomeView, TitleBar } from "@/routes/HomeView";
 import { ActiveHostIndicator, IncomingRequestDialog, OnboardingDialog } from "@/routes/Overlays";
@@ -10,9 +11,12 @@ import { SettingsView } from "@/routes/SettingsView";
 import { useAppStore } from "@/stores/useAppStore";
 
 export default function App() {
+  const isAnnotationOverlay =
+    typeof window !== "undefined" && window.location.search.includes("overlay=annotations");
   const { route, setLocalDevice, setPeers, setConfig } = useAppStore();
 
   useEffect(() => {
+    if (isAnnotationOverlay) return;
     applyPlatformDataset();
     void fetchLocalDevice().then(setLocalDevice);
     void fetchRealPeers().then(setPeers);
@@ -20,9 +24,10 @@ export default function App() {
       setConfig(cfg);
       void i18n.changeLanguage(cfg.ui.language === "en" ? "en" : "es");
     });
-  }, [setLocalDevice, setPeers, setConfig]);
+  }, [isAnnotationOverlay, setLocalDevice, setPeers, setConfig]);
 
   useEffect(() => {
+    if (isAnnotationOverlay) return;
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
@@ -42,11 +47,15 @@ export default function App() {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [isAnnotationOverlay]);
+
+  if (isAnnotationOverlay) {
+    return <AnnotationOverlay />;
+  }
 
   return (
     <div className="flex h-full flex-col bg-bg-base text-text-primary">
-      <TitleBar />
+      {route !== "session" && <TitleBar />}
       {route === "home" && <HomeView />}
       {route === "session" && <SessionView />}
       {route === "settings" && <SettingsView />}

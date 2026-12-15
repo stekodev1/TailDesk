@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowUp,
+  ArrowUpRight,
   Camera,
   Circle,
   Clipboard,
@@ -17,11 +18,13 @@ import {
   Loader2,
   Maximize2,
   MessageSquare,
+  Minus,
   Monitor,
   PenTool,
-  Pin,
   RefreshCw,
   Send,
+  SlidersHorizontal,
+  Square,
   Upload,
   Volume2,
   X,
@@ -32,6 +35,7 @@ import { ConnectionBadge } from "@/components/ui/ConnectionBadge";
 import { LogoMark } from "@/components/ui/Logo";
 import { IS_MACOS, METRICS_SHORTCUT, SPECIAL_KEY_LABEL } from "@/lib/platform";
 import { DirEntryInfo, getDefaultDir, isTauriRuntime, listLocalDir } from "@/lib/tauri";
+import { DrawCommand, drawCommandOnCanvas } from "@/lib/annotations";
 import { QualityPreset, useAppStore } from "@/stores/useAppStore";
 
 interface NalPayload {
@@ -123,8 +127,10 @@ export function SessionView() {
   const [stats, setStats] = useState<LiveStats | null>(null);
   const [monitors, setMonitors] = useState<RemoteMonitorInfo[]>([]);
   const [selectedMonitor, setSelectedMonitor] = useState(0);
-  const [pinned, setPinned] = useState(true);
   const [scaleMode, setScaleMode] = useState<"fit" | "actual" | "stretch">("fit");
+  const [showControlMenu, setShowControlMenu] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [clipboardSync, setClipboardSync] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
   const [chatText, setChatText] = useState("");
@@ -138,10 +144,14 @@ export function SessionView() {
   const [filesLoading, setFilesLoading] = useState(false);
   const [transferBusy, setTransferBusy] = useState(false);
 
-  // Whiteboard
-  const [wbColor, setWbColor] = useState(WB_COLORS[0]);
+  // Synced Whiteboard (PC <-> Mac)
+  const [wbColor, setWbColor] = useState(WB_COLORS[3]);
+  const [wbTool, setWbTool] = useState<"pen" | "arrow" | "rect" | "circle">("pen");
   const wbCanvasRef = useRef<HTMLCanvasElement>(null);
   const wbDrawingRef = useRef(false);
+  const wbStartRef = useRef<[number, number] | null>(null);
+  const wbPointsRef = useRef<[number, number][]>([]);
+  const wbStrokesRef = useRef<DrawCommand[]>([]);
 
   // Hardware WebCodecs GPU canvas
   const videoCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -205,6 +215,36 @@ export function SessionView() {
     },
     [peer, markSessionConnected]
   );
+
+  // Ephemeral per-session chat & whiteboard reset whenever a new session starts
+  useEffect(() => {
+    setMessages([]);
+    setChatText("");
+    wbStrokesRef.current = [];
+  }, [peer?.id]);
+
+  // Keep whiteboard canvas backing resolution matched to display size
+  useEffect(() => {
+    if (!activeSession?.whiteboard) return;
+    const syncSize = () => {
+      const c = wbCanvasRef.current;
+      if (!c) return;
+      const rect = c.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        c.width = Math.round(rect.width);
+        c.height = Math.round(rect.height);
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          for (const s of wbStrokesRef.current) {
+            drawCommandOnCanvas(ctx, c.width, c.height, s);
+          }
+        }
+      }
+    };
+    syncSize();
+    window.addEventListener("resize", syncSize);
+    return () => window.removeEventListener("resize", syncSize);
+  }, [activeSession?.whiteboard]);
 
   // Initialize hardware WebCodecs VideoDecoder + QUIC event listeners
   useEffect(() => {
@@ -282,7 +322,7 @@ export function SessionView() {
           }
         });
         unlistenChat = await listen<{ sender: string; text: string }>("session-chat", (ev) => {
-          if (!cancelled) {
+          if (!cancelled && !ev.payload.text.startsWith("__TD_DRAW__:")) {
             setMessages((prev) => [
               ...prev,
               { from: "peer", text: ev.payload.text, time: new Date().toLocaleTimeString().slice(0, 5) },
@@ -379,7 +419,7 @@ export function SessionView() {
       }
       if (mod && e.altKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
-        setPinned((p) => !p);
+        setShowControlMenu((p) => !p);
         return;
       }
       if (!activeSession?.connected || viewOnly || !isTauriRuntime()) return;
@@ -429,11 +469,53 @@ export function SessionView() {
 
   if (!activeSession || !peer) return null;
 
-  const handleDisconnect = () => {
+  const sendDrawCommand = (cmd: DrawCommand) => {
     if (isTauriRuntime()) {
+      void import("@tauri-apps/api/core").then(({ invoke }) =>
+        invoke("send_chat_message", { text: `__TD_DRAW__:${JSON.stringify(cmd)}` })
+      );
+    }
+  };
+
+  const redrawWhiteboard = (preview?: DrawCommand) => {
+    const c = wbCanvasRef.current;
+    const ctx = c?.getContext("2d");
+    if (!c || !ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (const s of wbStrokesRef.current) {
+      drawCommandOnCanvas(ctx, c.width, c.height, s);
+    }
+    if (preview) {
+      drawCommandOnCanvas(ctx, c.width, c.height, preview);
+    }
+  };
+
+  const handleDisconnect = () => {
+    setMessages([]);
+    setChatText("");
+    wbStrokesRef.current = [];
+    if (isTauriRuntime()) {
+      sendDrawCommand({ op: "clear" });
       void import("@tauri-apps/api/core").then(({ invoke }) => invoke("disconnect_session"));
     }
     closeSession();
+  };
+
+  const winMinimize = async () => {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().minimize();
+  };
+  const winToggleMax = async () => {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().toggleMaximize();
+  };
+  const winClose = async () => {
+    handleDisconnect();
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().close();
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -623,309 +705,534 @@ export function SessionView() {
       ? "h-full w-full select-none"
       : scaleMode === "actual"
         ? "select-none"
-        : "max-h-full max-w-full select-none object-contain";
+        : "h-full w-full select-none object-contain";
+
+  const displayMonitors: RemoteMonitorInfo[] =
+    monitors.length > 0
+      ? monitors
+      : [{ id: 0, name: "Monitor 1", width: stats?.width ?? 1920, height: stats?.height ?? 1080, primary: true }];
 
   return (
-    <div className="relative flex flex-1 overflow-hidden bg-bg-sunken">
-      {/* Floating Toolbar 44px */}
-      <div
-        className={`absolute left-1/2 top-3 z-[200] flex h-11 -translate-x-1/2 items-center gap-1 rounded-xl border border-border-subtle bg-bg-overlay px-2 shadow-[var(--shadow-lg)] backdrop-blur-md transition-all duration-slower ${
-          pinned ? "translate-y-0 opacity-100" : "-translate-y-12 opacity-0 hover:translate-y-0 hover:opacity-100"
+    <div className="flex h-full flex-1 flex-col overflow-hidden bg-bg-sunken">
+      {/* Unified AnyDesk-Style Top Session Bar (replaces both TitleBar and floating pill!) */}
+      <header
+        data-tauri-drag-region
+        onDoubleClick={() => void winToggleMax()}
+        className={`relative z-[220] flex shrink-0 select-none items-center justify-between gap-2 border-b border-border-subtle bg-bg-surface/95 backdrop-blur-xl ${
+          IS_MACOS ? "h-11 pl-[78px] pr-3" : "h-10 pl-2.5 pr-0"
         }`}
       >
-        <ConnectionBadge
-          route={peer.route}
-          rttMs={stats ? Math.round(stats.rtt_ms) : peer.rtt_ms}
-        />
-        <span className="mx-1 h-5 w-px bg-border-subtle" />
+        {/* Left: Brand + Active Peer Tab + Route Latency + Direct Monitor [1] [2] [3] Buttons */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div data-tauri-drag-region className="flex items-center gap-1.5 pr-1">
+            <LogoMark className="h-4 w-4 shrink-0" />
+            <span className="max-w-[140px] truncate text-[12.5px] font-semibold text-text-primary">
+              {peer.name}
+            </span>
+          </div>
+          <ConnectionBadge
+            route={peer.route}
+            rttMs={stats ? Math.round(stats.rtt_ms) : peer.rtt_ms}
+          />
+          <span className="mx-0.5 h-4 w-px bg-border-subtle" />
 
-        {/* Live Multi-Monitor selector */}
-        {monitors.length > 1 ? (
-          <select
-            value={selectedMonitor}
-            onChange={(e) => {
-              const id = Number(e.target.value);
-              setSelectedMonitor(id);
-              if (isTauriRuntime()) {
-                void import("@tauri-apps/api/core").then(({ invoke }) =>
-                  invoke("select_session_monitor", { monitorId: id })
-                );
-              }
-            }}
-            aria-label="Monitor remoto"
-            className="h-8 rounded-md bg-bg-elevated px-2 text-[12px] text-text-primary"
-          >
-            {monitors.map((m) => (
-              <option key={m.id} value={m.id}>
-                Monitor {m.id + 1} ({m.width}×{m.height})
-              </option>
-            ))}
-          </select>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Escala de vista"
+          {/* AnyDesk-style Individual Monitor Icon Buttons [1] [2] [3] */}
+          <div className="flex items-center gap-0.5" role="group" aria-label="Monitores remotos">
+            {displayMonitors.map((m, idx) => {
+              const active = selectedMonitor === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  title={`${m.name} (${m.width}×${m.height})`}
+                  onClick={() => {
+                    setSelectedMonitor(m.id);
+                    if (isTauriRuntime()) {
+                      void import("@tauri-apps/api/core").then(({ invoke }) =>
+                        invoke("select_session_monitor", { monitorId: m.id })
+                      );
+                    }
+                    showToast(`Monitor ${idx + 1} (${m.width}×${m.height})`);
+                  }}
+                  className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition-colors ${
+                    active
+                      ? "bg-brand-subtle text-brand ring-1 ring-brand/40"
+                      : "text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+                  }`}
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span>{idx + 1}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Center flexible drag spacer */}
+        <div data-tauri-drag-region className="h-full min-w-[16px] flex-1" />
+
+        {/* Right: Scale, Quality, Live Session Control Popover, Files, Chat, Whiteboard, Fullscreen, Disconnect */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="Cambiar escala de pantalla (Ajustar / 1:1 / Estirar)"
             onClick={() =>
               setScaleMode((m) => (m === "fit" ? "actual" : m === "actual" ? "stretch" : "fit"))
             }
+            className="h-7 rounded-md border border-border-subtle bg-bg-base px-2 text-[11.5px] font-medium text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
           >
-            <Monitor className="h-4 w-4" />
             {scaleMode === "fit" ? "Ajustar" : scaleMode === "actual" ? "1:1" : "Estirar"}
-          </Button>
-        )}
+          </button>
 
-        {/* Live Quality Preset selector (updates host encoder immediately!) */}
-        <select
-          value={activeSession.quality}
-          onChange={(e) => {
-            const q = e.target.value as QualityPreset;
-            updateSession({ quality: q });
-            if (isTauriRuntime()) {
-              void import("@tauri-apps/api/core").then(({ invoke }) =>
-                invoke("set_session_quality", { preset: q })
+          <select
+            value={activeSession.quality}
+            onChange={(e) => {
+              const q = e.target.value as QualityPreset;
+              updateSession({ quality: q });
+              if (isTauriRuntime()) {
+                void import("@tauri-apps/api/core").then(({ invoke }) =>
+                  invoke("set_session_quality", { preset: q })
+                );
+              }
+              showToast(
+                q === "speed"
+                  ? "Velocidad (1280p · 3.5 Mbps)"
+                  : q === "best"
+                    ? "Calidad máxima (1920p · 12 Mbps)"
+                    : "Equilibrado (1600p · 7 Mbps)"
               );
-            }
-            showToast(
-              q === "speed"
-                ? "Modo Velocidad (1280p · 3.5 Mbps)"
-                : q === "best"
-                  ? "Modo Calidad máxima (1920p · 12 Mbps)"
-                  : "Modo Equilibrado (1600p · 7 Mbps)"
-            );
-          }}
-          aria-label="Calidad"
-          className="h-8 rounded-md bg-bg-elevated px-2 text-[12px] text-text-primary"
-        >
-          <option value="speed">{t("session.qualitySpeed")}</option>
-          <option value="balanced">{t("session.qualityBalanced")}</option>
-          <option value="best">{t("session.qualityBest")}</option>
-        </select>
+            }}
+            aria-label="Calidad"
+            className="h-7 rounded-md border border-border-subtle bg-bg-base px-1.5 text-[11.5px] text-text-primary"
+          >
+            <option value="speed">{t("session.qualitySpeed")}</option>
+            <option value="balanced">{t("session.qualityBalanced")}</option>
+            <option value="best">{t("session.qualityBest")}</option>
+          </select>
 
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label="Pantalla completa"
-          onClick={() => {
-            if (!isTauriRuntime()) return;
-            void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-              const win = getCurrentWindow();
-              const isFs = await win.isFullscreen();
-              await win.setFullscreen(!isFs);
-            });
-          }}
-        >
-          <Maximize2 className="h-4 w-4" />
-        </Button>
-        <Button variant="icon" size="sm" aria-label={SPECIAL_KEY_LABEL} title={SPECIAL_KEY_LABEL} onClick={handleSendWinKey}>
-          <Keyboard className="h-4 w-4" />
-        </Button>
-        <Button variant="icon" size="sm" aria-label="Captura de pantalla PNG" onClick={handleScreenshot}>
-          <Camera className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label="Pegar portapapeles en el equipo remoto"
-          title="Pegar texto del portapapeles en el equipo remoto"
-          onClick={() => {
-            if (viewOnly || !isTauriRuntime()) return;
-            void navigator.clipboard
-              .readText()
-              .then(async (txt) => {
-                if (!txt) {
-                  showToast("Portapapeles vacío");
-                  return;
-                }
-                const { invoke } = await import("@tauri-apps/api/core");
-                await invoke("send_text_event", { text: txt });
-                showToast(`Texto pegado en ${peer.name}`);
-              })
-              .catch(() => showToast("Sin permiso para leer el portapapeles"));
-          }}
-        >
-          <Clipboard className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label={t("session.files")}
-          onClick={() => updateSession({ showFiles: !activeSession.showFiles, showChat: false })}
-          className={activeSession.showFiles ? "bg-brand-subtle text-brand" : ""}
-        >
-          <Folder className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label={t("session.chat")}
-          onClick={() => updateSession({ showChat: !activeSession.showChat, showFiles: false })}
-          className={activeSession.showChat ? "bg-brand-subtle text-brand" : ""}
-        >
-          <MessageSquare className="h-4 w-4" />
-        </Button>
-        <Button variant="icon" size="sm" aria-label="Audio" onClick={() => showToast("Audio Opus 48 kHz listo")}>
-          <Volume2 className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label={t("session.record")}
-          onClick={() => {
-            const next = !activeSession.recording;
-            updateSession({ recording: next });
-            showToast(next ? "Grabación iniciada" : "Grabación detenida");
-          }}
-          className={activeSession.recording ? "text-danger" : ""}
-        >
-          <Circle className={`h-4 w-4 ${activeSession.recording ? "fill-danger animate-pulse" : ""}`} />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label={t("session.whiteboard")}
-          onClick={() => updateSession({ whiteboard: !activeSession.whiteboard })}
-          className={activeSession.whiteboard ? "bg-brand-subtle text-accent" : ""}
-        >
-          <PenTool className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label={`${t("session.metrics")} (${METRICS_SHORTCUT})`}
-          title={`${t("session.metrics")} (${METRICS_SHORTCUT})`}
-          onClick={() => updateSession({ showMetrics: !activeSession.showMetrics })}
-          className={activeSession.showMetrics ? "bg-brand-subtle text-brand" : ""}
-        >
-          <Activity className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="icon"
-          size="sm"
-          aria-label="Fijar barra"
-          onClick={() => setPinned((p) => !p)}
-          className={pinned ? "text-brand" : ""}
-        >
-          <Pin className="h-4 w-4" />
-        </Button>
-        <Button variant="danger" size="sm" onClick={handleDisconnect}>
-          <X className="h-4 w-4" />
-          {t("actions.disconnect")}
-        </Button>
-      </div>
+          {/* Live Session Control & Permissions Menu (AnyDesk style, no reconnect!) */}
+          <div className="relative">
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Control y permisos de sesión"
+              title="Control de sesión, permisos y acciones rápidas"
+              onClick={() => setShowControlMenu((v) => !v)}
+              className={showControlMenu ? "bg-brand-subtle text-brand" : ""}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </Button>
 
-      {toast && (
-        <div className="absolute bottom-4 left-1/2 z-[250] -translate-x-1/2 rounded-full border border-border-strong bg-bg-overlay px-4 py-1.5 text-[13px] font-medium text-text-primary shadow-[var(--shadow-md)] backdrop-blur-md">
-          {toast}
-        </div>
-      )}
+            {showControlMenu && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-9 z-[300] w-64 rounded-xl border border-border-strong bg-bg-surface p-2.5 shadow-[var(--shadow-lg)] backdrop-blur-xl"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-border-subtle pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                  <span>Control de sesión</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowControlMenu(false)}
+                    className="text-text-tertiary hover:text-text-primary"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-      {viewOnly && (
-        <div className="absolute left-3 top-3 z-[150] flex items-center gap-1.5 rounded-full bg-bg-overlay px-3 py-1 text-[12px] font-medium text-warning backdrop-blur-md">
-          <Eye className="h-3.5 w-3.5" />
-          {t("session.viewOnlyBadge")}
-        </div>
-      )}
+                <div className="space-y-1 text-[12.5px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateSession({ viewOnly: !viewOnly });
+                      showToast(!viewOnly ? "Modo solo lectura activado" : "Control de ratón y teclado activo");
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 hover:bg-bg-elevated"
+                  >
+                    <span className="flex items-center gap-2 text-text-primary">
+                      <Eye className="h-3.5 w-3.5 text-warning" /> Modo solo lectura
+                    </span>
+                    <span className={`h-2 w-2 rounded-full ${viewOnly ? "bg-warning" : "bg-text-disabled"}`} />
+                  </button>
 
-      {activeSession.showMetrics && (
-        <div className="absolute left-3 top-16 z-[180] w-[270px] rounded-lg border border-border-subtle bg-bg-overlay p-3 font-mono text-[12px] text-text-primary backdrop-blur-md">
-          <div className="flex items-center justify-between text-brand">
-            <span className="flex items-center gap-1 font-semibold">
-              <Gauge className="h-3.5 w-3.5" /> {stats ? `${stats.fps.toFixed(0)} FPS` : "-- FPS"}
-            </span>
-            <span>{stats ? `${stats.width}×${stats.height}` : "--"}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !clipboardSync;
+                      setClipboardSync(next);
+                      showToast(next ? "Portapapeles sincronizado" : "Portapapeles pausado");
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 hover:bg-bg-elevated"
+                  >
+                    <span className="flex items-center gap-2 text-text-primary">
+                      <Clipboard className="h-3.5 w-3.5 text-brand" /> Portapapeles
+                    </span>
+                    <span className={`h-2 w-2 rounded-full ${clipboardSync ? "bg-success" : "bg-text-disabled"}`} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !audioEnabled;
+                      setAudioEnabled(next);
+                      showToast(next ? "Audio remoto activado" : "Audio remoto silenciado");
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 hover:bg-bg-elevated"
+                  >
+                    <span className="flex items-center gap-2 text-text-primary">
+                      <Volume2 className="h-3.5 w-3.5 text-brand" /> Audio remoto
+                    </span>
+                    <span className={`h-2 w-2 rounded-full ${audioEnabled ? "bg-success" : "bg-text-disabled"}`} />
+                  </button>
+
+                  <div className="my-1.5 border-t border-border-subtle" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSendWinKey();
+                      setShowControlMenu(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                  >
+                    <Keyboard className="h-3.5 w-3.5 text-text-secondary" /> {SPECIAL_KEY_LABEL}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowControlMenu(false);
+                      if (viewOnly || !isTauriRuntime()) return;
+                      void navigator.clipboard
+                        .readText()
+                        .then(async (txt) => {
+                          if (!txt) {
+                            showToast("Portapapeles vacío");
+                            return;
+                          }
+                          const { invoke } = await import("@tauri-apps/api/core");
+                          await invoke("send_text_event", { text: txt });
+                          showToast(`Texto pegado en ${peer.name}`);
+                        })
+                        .catch(() => showToast("Sin permiso para leer el portapapeles"));
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                  >
+                    <Clipboard className="h-3.5 w-3.5 text-text-secondary" /> Pegar texto en remoto
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleScreenshot();
+                      setShowControlMenu(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-text-secondary" /> Captura de pantalla PNG
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !activeSession.recording;
+                      updateSession({ recording: next });
+                      showToast(next ? "Grabación iniciada" : "Grabación detenida");
+                      setShowControlMenu(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Circle className={`h-3.5 w-3.5 ${activeSession.recording ? "fill-danger text-danger" : "text-text-secondary"}`} />
+                      {activeSession.recording ? "Detener grabación" : "Grabar sesión"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateSession({ showMetrics: !activeSession.showMetrics });
+                      setShowControlMenu(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-text-primary hover:bg-bg-elevated"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Activity className="h-3.5 w-3.5 text-text-secondary" /> Métricas ({METRICS_SHORTCUT})
+                    </span>
+                    <span className={`h-2 w-2 rounded-full ${activeSession.showMetrics ? "bg-brand" : "bg-text-disabled"}`} />
+                  </button>
+
+                  {(peer.lan_ip || peer.tailscale_ip) && (
+                    <div className="mt-1.5 rounded-md border border-border-subtle bg-bg-base px-2 py-1.5 font-mono text-[10.5px] text-text-tertiary">
+                      {peer.lan_ip && <div>LAN: {peer.lan_ip}</div>}
+                      {peer.tailscale_ip && <div>Tailscale: {peer.tailscale_ip}</div>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-          <div className="mt-1 text-text-secondary">
-            WebCodecs GPU · {stats ? `${stats.bitrate_mbps.toFixed(1)} Mbps` : "--"} · RTT{" "}
-            {stats ? `${stats.rtt_ms.toFixed(1)} ms` : "--"}
-          </div>
-        </div>
-      )}
 
-      {/* Whiteboard floating palette */}
-      {activeSession.whiteboard && (
-        <div className="absolute bottom-4 left-4 z-[220] flex items-center gap-1.5 rounded-xl border border-border-strong bg-bg-overlay px-3 py-2 backdrop-blur-md">
-          <span className="mr-1 text-[12px] font-medium text-text-secondary">Pizarra</span>
-          {WB_COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setWbColor(c)}
-              style={{ backgroundColor: c }}
-              className={`h-5 w-5 rounded-full transition-transform ${
-                wbColor === c ? "scale-125 ring-2 ring-text-primary" : "opacity-75 hover:opacity-100"
-              }`}
-              aria-label={`Color ${c}`}
-            />
-          ))}
           <Button
-            variant="ghost"
+            variant="icon"
             size="sm"
+            aria-label={t("session.files")}
+            title="Archivos"
+            onClick={() => updateSession({ showFiles: !activeSession.showFiles, showChat: false })}
+            className={activeSession.showFiles ? "bg-brand-subtle text-brand" : ""}
+          >
+            <Folder className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="icon"
+            size="sm"
+            aria-label={t("session.chat")}
+            title="Chat de esta sesión"
+            onClick={() => updateSession({ showChat: !activeSession.showChat, showFiles: false })}
+            className={activeSession.showChat ? "bg-brand-subtle text-brand" : ""}
+          >
+            <MessageSquare className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="icon"
+            size="sm"
+            aria-label={t("session.whiteboard")}
+            title="Pizarra sincronizada (visible en el otro equipo)"
             onClick={() => {
-              const canvas = wbCanvasRef.current;
-              const ctx = canvas?.getContext("2d");
-              if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+              const next = !activeSession.whiteboard;
+              updateSession({ whiteboard: next });
+              if (!next) {
+                wbStrokesRef.current = [];
+                sendDrawCommand({ op: "clear" });
+              }
+            }}
+            className={activeSession.whiteboard ? "bg-brand-subtle text-accent" : ""}
+          >
+            <PenTool className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="icon"
+            size="sm"
+            aria-label="Pantalla completa"
+            title="Pantalla completa"
+            onClick={() => {
+              if (!isTauriRuntime()) return;
+              void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+                const win = getCurrentWindow();
+                const isFs = await win.isFullscreen();
+                await win.setFullscreen(!isFs);
+              });
             }}
           >
-            <Eraser className="h-3.5 w-3.5" /> Limpiar
+            <Maximize2 className="h-4 w-4" />
           </Button>
-        </div>
-      )}
 
-      {/* Hardware GPU WebCodecs Viewport */}
-      <div className="relative flex flex-1 items-center justify-center overflow-auto bg-bg-sunken">
-        <canvas
-          ref={videoCanvasRef}
-          onMouseMove={handleMouseMove}
-          onMouseDown={(e) => handleMouseBtn(e, true)}
-          onMouseUp={(e) => handleMouseBtn(e, false)}
-          onContextMenu={(e) => e.preventDefault()}
-          onWheel={handleWheel}
-          className={`${canvasClass} ${hasVideo ? "block" : "hidden"}`}
-        />
-        {!hasVideo && (
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-brand" />
-            <div className="text-[14px] text-text-secondary">
-              Conectado a {peer.name} ({peer.ip}) — iniciando decodificador GPU WebCodecs…
+          <Button variant="danger" size="sm" onClick={handleDisconnect} className="h-7 px-2.5 text-[12px]">
+            <X className="h-3.5 w-3.5" />
+            {t("actions.disconnect")}
+          </Button>
+
+          {/* Native Windows caption buttons flush right */}
+          {!IS_MACOS && (
+            <div className="ml-1 flex h-10 items-stretch border-l border-border-subtle">
+              <button
+                type="button"
+                aria-label="Minimizar"
+                onClick={() => void winMinimize()}
+                className="inline-flex h-full w-10 items-center justify-center text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Maximizar"
+                onClick={() => void winToggleMax()}
+                className="inline-flex h-full w-10 items-center justify-center text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+              >
+                <Square className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                aria-label="Cerrar"
+                onClick={() => void winClose()}
+                className="inline-flex h-full w-10 items-center justify-center text-text-secondary hover:bg-danger hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Main Session Body: Edge-to-Edge Viewport + Optional Side Panels */}
+      <div className="relative flex flex-1 overflow-hidden bg-bg-sunken" onClick={() => setShowControlMenu(false)}>
+        {toast && (
+          <div className="absolute bottom-4 left-1/2 z-[250] -translate-x-1/2 rounded-full border border-border-strong bg-bg-overlay px-4 py-1.5 text-[13px] font-medium text-text-primary shadow-[var(--shadow-md)] backdrop-blur-md">
+            {toast}
+          </div>
+        )}
+
+        {viewOnly && (
+          <div className="absolute left-3 top-3 z-[150] flex items-center gap-1.5 rounded-full bg-bg-overlay px-3 py-1 text-[12px] font-medium text-warning backdrop-blur-md">
+            <Eye className="h-3.5 w-3.5" />
+            {t("session.viewOnlyBadge")}
+          </div>
+        )}
+
+        {activeSession.showMetrics && (
+          <div className="absolute left-3 top-3 z-[180] w-[270px] rounded-lg border border-border-subtle bg-bg-overlay p-3 font-mono text-[12px] text-text-primary backdrop-blur-md">
+            <div className="flex items-center justify-between text-brand">
+              <span className="flex items-center gap-1 font-semibold">
+                <Gauge className="h-3.5 w-3.5" /> {stats ? `${stats.fps.toFixed(0)} FPS` : "-- FPS"}
+              </span>
+              <span>{stats ? `${stats.width}×${stats.height}` : "--"}</span>
+            </div>
+            <div className="mt-1 text-text-secondary">
+              WebCodecs GPU · {stats ? `${stats.bitrate_mbps.toFixed(1)} Mbps` : "--"} · RTT{" "}
+              {stats ? `${stats.rtt_ms.toFixed(1)} ms` : "--"}
             </div>
           </div>
         )}
 
+        {/* Synced Whiteboard floating palette (Pen, Arrow, Rect, Circle, Colors, Clear -> Live on remote!) */}
         {activeSession.whiteboard && (
-          <canvas
-            ref={wbCanvasRef}
-            onMouseDown={(e) => {
-              const canvas = wbCanvasRef.current;
-              const ctx = canvas?.getContext("2d");
-              if (!canvas || !ctx) return;
-              const rect = canvas.getBoundingClientRect();
-              wbDrawingRef.current = true;
-              ctx.strokeStyle = wbColor;
-              ctx.lineWidth = 3;
-              ctx.lineCap = "round";
-              ctx.beginPath();
-              ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
-            }}
-            onMouseMove={(e) => {
-              if (!wbDrawingRef.current) return;
-              const canvas = wbCanvasRef.current;
-              const ctx = canvas?.getContext("2d");
-              if (!canvas || !ctx) return;
-              const rect = canvas.getBoundingClientRect();
-              ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
-              ctx.stroke();
-            }}
-            onMouseUp={() => {
-              wbDrawingRef.current = false;
-            }}
-            onMouseLeave={() => {
-              wbDrawingRef.current = false;
-            }}
-            className="absolute inset-0 z-[160] h-full w-full cursor-crosshair"
-          />
+          <div className="absolute bottom-4 left-4 z-[220] flex flex-wrap items-center gap-1.5 rounded-xl border border-border-strong bg-bg-overlay px-3 py-2 backdrop-blur-md">
+            <span className="mr-1 text-[12px] font-semibold text-brand">Pizarra en vivo</span>
+            {(
+              [
+                { id: "pen", label: "Lápiz", icon: PenTool },
+                { id: "arrow", label: "Flecha", icon: ArrowUpRight },
+                { id: "rect", label: "Rectángulo", icon: Square },
+                { id: "circle", label: "Círculo", icon: Circle },
+              ] as const
+            ).map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  title={tool.label}
+                  onClick={() => setWbTool(tool.id)}
+                  className={`rounded-md p-1.5 transition-colors ${
+                    wbTool === tool.id
+                      ? "bg-brand-subtle text-brand ring-1 ring-brand/40"
+                      : "text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              );
+            })}
+            <span className="mx-1 h-4 w-px bg-border-subtle" />
+            {WB_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setWbColor(c)}
+                style={{ backgroundColor: c }}
+                className={`h-5 w-5 rounded-full transition-transform ${
+                  wbColor === c ? "scale-125 ring-2 ring-text-primary" : "opacity-75 hover:opacity-100"
+                }`}
+                aria-label={`Color ${c}`}
+              />
+            ))}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                wbStrokesRef.current = [];
+                redrawWhiteboard();
+                sendDrawCommand({ op: "clear" });
+              }}
+            >
+              <Eraser className="h-3.5 w-3.5" /> Limpiar
+            </Button>
+          </div>
         )}
-      </div>
+
+        {/* Hardware GPU WebCodecs Viewport (fills 100% height/width AnyDesk style) */}
+        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black">
+          <canvas
+            ref={videoCanvasRef}
+            onMouseMove={handleMouseMove}
+            onMouseDown={(e) => handleMouseBtn(e, true)}
+            onMouseUp={(e) => handleMouseBtn(e, false)}
+            onContextMenu={(e) => e.preventDefault()}
+            onWheel={handleWheel}
+            className={`${canvasClass} ${hasVideo ? "block" : "hidden"}`}
+          />
+          {!hasVideo && (
+            <div className="flex flex-col items-center gap-3 text-center">
+              <Loader2 className="h-8 w-8 animate-spin text-brand" />
+              <div className="text-[14px] text-text-secondary">
+                Conectado a {peer.name} ({peer.ip}) — iniciando decodificador GPU WebCodecs…
+              </div>
+            </div>
+          )}
+
+          {activeSession.whiteboard && (
+            <canvas
+              ref={wbCanvasRef}
+              onMouseDown={(e) => {
+                const canvas = wbCanvasRef.current;
+                if (!canvas) return;
+                const rect = canvas.getBoundingClientRect();
+                const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+                wbDrawingRef.current = true;
+                wbStartRef.current = [nx, ny];
+                wbPointsRef.current = [[nx, ny]];
+              }}
+              onMouseMove={(e) => {
+                if (!wbDrawingRef.current || !wbStartRef.current) return;
+                const canvas = wbCanvasRef.current;
+                if (!canvas) return;
+                const rect = canvas.getBoundingClientRect();
+                const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+                if (wbTool === "pen") {
+                  wbPointsRef.current.push([nx, ny]);
+                  redrawWhiteboard({ op: "pen", color: wbColor, points: wbPointsRef.current });
+                } else {
+                  const [x1, y1] = wbStartRef.current;
+                  redrawWhiteboard({ op: wbTool, color: wbColor, x1, y1, x2: nx, y2: ny });
+                }
+              }}
+              onMouseUp={(e) => {
+                if (!wbDrawingRef.current || !wbStartRef.current) return;
+                wbDrawingRef.current = false;
+                const canvas = wbCanvasRef.current;
+                if (!canvas) return;
+                const rect = canvas.getBoundingClientRect();
+                const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+                let cmd: DrawCommand;
+                if (wbTool === "pen") {
+                  wbPointsRef.current.push([nx, ny]);
+                  cmd = { op: "pen", color: wbColor, points: [...wbPointsRef.current] };
+                } else {
+                  const [x1, y1] = wbStartRef.current;
+                  cmd = { op: wbTool, color: wbColor, x1, y1, x2: nx, y2: ny };
+                }
+                wbStrokesRef.current.push(cmd);
+                redrawWhiteboard();
+                sendDrawCommand(cmd);
+                wbStartRef.current = null;
+                wbPointsRef.current = [];
+              }}
+              onMouseLeave={() => {
+                if (wbDrawingRef.current && wbTool === "pen" && wbPointsRef.current.length >= 2) {
+                  const cmd: DrawCommand = { op: "pen", color: wbColor, points: [...wbPointsRef.current] };
+                  wbStrokesRef.current.push(cmd);
+                  sendDrawCommand(cmd);
+                }
+                wbDrawingRef.current = false;
+                wbStartRef.current = null;
+                wbPointsRef.current = [];
+              }}
+              className="absolute inset-0 z-[160] h-full w-full cursor-crosshair"
+            />
+          )}
+        </div>
 
       {/* Real 2-Panel Bidirectional QUIC File Manager (AnyDesk style) */}
       {activeSession.showFiles && (
@@ -1103,6 +1410,7 @@ export function SessionView() {
           </form>
         </aside>
       )}
+      </div>
     </div>
   );
 }

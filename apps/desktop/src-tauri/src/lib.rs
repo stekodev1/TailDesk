@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use td_capture::{CapturedFrame, FrameData, PixelFormat};
 use td_codec::{detect_available_encoders, DetectedEncoder, OpenH264Encoder, VideoEncoder};
 use td_common::config::IncomingPolicy;
@@ -220,11 +220,39 @@ struct HostStreamControl {
     force_idr: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalMonitorInfo {
+    pub id: u32,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenShareState {
+    pub active: bool,
+    pub monitor_id: u32,
+    pub share_audio: bool,
+    pub view_only: bool,
+}
+
+impl Default for ScreenShareState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            monitor_id: 0,
+            share_audio: true,
+            view_only: true,
+        }
+    }
+}
+
 impl Default for HostStreamControl {
     fn default() -> Self {
         Self {
-            max_width: 1600,
-            bitrate_kbps: 7_000,
+            max_width: 1920,
+            bitrate_kbps: 10_000,
             target_fps: 60,
             monitor_id: 0,
             force_idr: true,
@@ -289,6 +317,7 @@ pub struct AppState {
     pub paired_devices: Mutex<Vec<PairedDevice>>,
     pub pairing_code: Arc<Mutex<String>>,
     pub kvm_settings: Arc<Mutex<td_input::kvm::KvmSettings>>,
+    pub screen_share: Arc<Mutex<ScreenShareState>>,
     active_viewer: Arc<Mutex<Option<ActiveViewerSession>>>,
     tailscale_cache: Arc<Mutex<Option<CachedTailscale>>>,
     lan_peers: Arc<Mutex<HashMap<String, (Instant, LanBeacon)>>>,
@@ -301,6 +330,44 @@ fn generate_6_digit_code() -> String {
     let num = (nanos % 900_000) + 100_000;
     let s = format!("{num:06}");
     format!("{} {}", &s[0..3], &s[3..6])
+}
+
+fn handle_host_annotation(app: &AppHandle, payload: &str) {
+    let is_clear = payload.contains("\"clear\"");
+    if is_clear {
+        let _ = app.emit("host-annotation", payload.to_string());
+        if let Some(win) = app.get_webview_window("annotation-overlay") {
+            let _ = win.close();
+        }
+        return;
+    }
+
+    if app.get_webview_window("annotation-overlay").is_none() {
+        if let Ok(win) = WebviewWindowBuilder::new(
+            app,
+            "annotation-overlay",
+            WebviewUrl::App("index.html?overlay=annotations".into()),
+        )
+        .title("TailDesk Annotations")
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .fullscreen(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .build()
+        {
+            let _ = win.set_ignore_cursor_events(true);
+            // Emit after brief delay so the overlay webview finishes mounting its listener
+            let app_delayed = app.clone();
+            let payload_delayed = payload.to_string();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                let _ = app_delayed.emit("host-annotation", payload_delayed);
+            });
+        }
+    }
+    let _ = app.emit("host-annotation", payload.to_string());
 }
 
 fn read_os_clipboard_text() -> Option<String> {
@@ -420,6 +487,7 @@ impl AppState {
             paired_devices: Mutex::new(paired_devices),
             pairing_code: Arc::new(Mutex::new(generate_6_digit_code())),
             kvm_settings: Arc::new(Mutex::new(td_input::kvm::KvmSettings::default())),
+            screen_share: Arc::new(Mutex::new(ScreenShareState::default())),
             active_viewer: Arc::new(Mutex::new(None)),
             tailscale_cache: Arc::new(Mutex::new(None)),
             lan_peers: Arc::new(Mutex::new(HashMap::new())),
@@ -665,6 +733,7 @@ fn spawn_embedded_host(
     identity: DeviceIdentity,
     config: Arc<Mutex<AppConfig>>,
     pairing_code: Arc<Mutex<String>>,
+    screen_share: Arc<Mutex<ScreenShareState>>,
     port: u16,
 ) {
     tauri::async_runtime::spawn(async move {
@@ -697,6 +766,7 @@ fn spawn_embedded_host(
             let app_clone = app.clone();
             let limiter = Arc::clone(&rate_limiter);
             let live_code = pairing_code.lock().expect("code lock").replace(' ', "");
+            let share_snap = screen_share.lock().expect("share lock").clone();
             tokio::spawn(async move {
                 // 1. Authenticate on bidirectional control stream #0 before granting access
                 let Ok(Ok((mut ctrl_send, mut ctrl_recv))) =
@@ -889,10 +959,18 @@ fn spawn_embedded_host(
                 )
                 .await;
 
-                let stream_ctrl = Arc::new(Mutex::new(HostStreamControl::default()));
+                let mut initial_ctrl = HostStreamControl::default();
+                if share_snap.active {
+                    initial_ctrl.monitor_id = share_snap.monitor_id;
+                    initial_ctrl.max_width = 1920;
+                    initial_ctrl.bitrate_kbps = 12_000;
+                    initial_ctrl.target_fps = 60;
+                }
+                let stream_ctrl = Arc::new(Mutex::new(initial_ctrl));
 
                 // 2. Input injection loop (Windows SendInput + macOS CGEvent)
                 let input_conn = conn.clone();
+                let block_input = share_snap.active && share_snap.view_only;
                 tokio::spawn(async move {
                     if let Ok(mut recv) = input_conn.accept_uni().await {
                         #[cfg(windows)]
@@ -901,6 +979,9 @@ fn spawn_embedded_host(
                         let mut injector = td_input::mac_inject::MacOsInputInjector::new();
 
                         while let Ok(ev) = recv_proto::<InputEvent>(&mut recv).await {
+                            if block_input {
+                                continue;
+                            }
                             #[cfg(any(windows, target_os = "macos"))]
                             {
                                 let _ = td_input::InputInjector::inject(&mut injector, &ev);
@@ -953,21 +1034,17 @@ fn spawn_embedded_host(
                     while let Ok(env) = recv_proto::<Envelope>(&mut ctrl_recv).await {
                         match env.msg {
                             Some(Msg::Chat(c)) => {
-                                let _ = app_clone.emit(
-                                    "session-chat",
-                                    ChatEventPayload {
-                                        sender: c.sender.clone(),
-                                        text: c.text.clone(),
-                                    },
-                                );
-                                let _ = host_ctrl_tx.send(Envelope {
-                                    msg: Some(Msg::Chat(ChatMessage {
-                                        id: c.id,
-                                        sender: "host".into(),
-                                        text: format!("✓ {}", c.text),
-                                        ts_ms: c.ts_ms,
-                                    })),
-                                });
+                                if let Some(draw_payload) = c.text.strip_prefix("__TD_DRAW__:") {
+                                    handle_host_annotation(&app_clone, draw_payload);
+                                } else {
+                                    let _ = app_clone.emit(
+                                        "session-chat",
+                                        ChatEventPayload {
+                                            sender: c.sender.clone(),
+                                            text: c.text.clone(),
+                                        },
+                                    );
+                                }
                             }
                             Some(Msg::Clipboard(cb)) => {
                                 if let Some(ClipContent::Text(txt)) = cb.content {
@@ -1020,6 +1097,7 @@ fn spawn_embedded_host(
                             _ => {}
                         }
                     }
+                    handle_host_annotation(&app_clone, r#"{"op":"clear"}"#);
                 });
 
                 // 4. Bidirectional Remote File Manager server (handles on-demand bi-streams)
@@ -2351,6 +2429,61 @@ async fn resolve_pairing_code(
 }
 
 #[tauri::command]
+fn list_local_monitors() -> Vec<LocalMonitorInfo> {
+    if let Ok(cap) = td_capture::create_default_capturer() {
+        if let Ok(list) = cap.monitors() {
+            if !list.is_empty() {
+                return list
+                    .into_iter()
+                    .map(|m| LocalMonitorInfo {
+                        id: m.id,
+                        name: m.name,
+                        width: m.width,
+                        height: m.height,
+                        primary: m.primary,
+                    })
+                    .collect();
+            }
+        }
+    }
+    vec![LocalMonitorInfo {
+        id: 0,
+        name: "Pantalla principal".into(),
+        width: 1920,
+        height: 1080,
+        primary: true,
+    }]
+}
+
+#[tauri::command]
+fn get_screen_share_state(state: State<'_, AppState>) -> ScreenShareState {
+    state.screen_share.lock().expect("share lock").clone()
+}
+
+#[tauri::command]
+fn set_screen_share_state(
+    state: State<'_, AppState>,
+    active: bool,
+    monitor_id: u32,
+    share_audio: bool,
+    view_only: bool,
+) -> ScreenShareState {
+    let next = ScreenShareState {
+        active,
+        monitor_id,
+        share_audio,
+        view_only,
+    };
+    *state.screen_share.lock().expect("share lock") = next.clone();
+    {
+        let mut cfg = state.config.lock().expect("config lock");
+        cfg.video.target_fps = 60;
+        cfg.audio.enabled_by_default = share_audio;
+    }
+    next
+}
+
+#[tauri::command]
 fn get_pairing_code(state: State<'_, AppState>) -> String {
     state.pairing_code.lock().expect("code lock").clone()
 }
@@ -2586,6 +2719,7 @@ pub fn run() {
     let own_dev_id = state.identity.device_id();
     let host_cfg = Arc::clone(&state.config);
     let host_code = Arc::clone(&state.pairing_code);
+    let host_share = Arc::clone(&state.screen_share);
     let lan_code = Arc::clone(&state.pairing_code);
     let lan_cfg = Arc::clone(&state.config);
     let lan_ts = Arc::clone(&state.tailscale_cache);
@@ -2600,6 +2734,7 @@ pub fn run() {
                 host_id,
                 host_cfg,
                 host_code,
+                host_share,
                 host_port,
             );
             spawn_lan_discovery(own_dev_id, lan_cfg, lan_code, lan_ts, lan_peers);
@@ -2609,6 +2744,9 @@ pub fn run() {
             connect_session,
             disconnect_session,
             resolve_pairing_code,
+            list_local_monitors,
+            get_screen_share_state,
+            set_screen_share_state,
             configure_kvm,
             get_desk_link_status,
             send_chat_message,
